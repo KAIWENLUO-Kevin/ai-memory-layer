@@ -1,0 +1,405 @@
+import json
+import shutil
+
+import pytest
+from sqlalchemy import text, update
+
+from app.core.db import engine
+from app.evals import compare, metrics, run, understand
+from app.evals.loader import GUARDRAILS, ROOT, load_dataset
+from app.models import MemoryChunk, MemoryItem, RawCapture
+from app.services.llm import FakeEmbeddingProvider, FakeLLMProvider
+
+
+@pytest.fixture
+def corpus(tmp_path):
+    return shutil.copytree(ROOT, tmp_path / "corpus")
+
+
+def test_trust_root(corpus):
+    data = load_dataset()
+    assert (len(data.memories), len(data.queries), len(data.scenarios)) == (30, 20, 8)
+    assert data.memories[28].user_intent.startswith("  🔥 精确意图保真测试\r\n\t")
+    assert len(data.dataset_sha256) == 64
+    rubric = corpus / "rubrics/understanding_rubric.json"
+    rubric.write_text(json.dumps(json.loads(rubric.read_text()), sort_keys=True))
+    assert load_dataset(corpus).dataset_sha256 == data.dataset_sha256
+
+
+@pytest.mark.parametrize(
+    "filename,field",
+    [
+        ("golden/memories.jsonl", "cluster"),
+        ("golden/search_queries.jsonl", "notes"),
+        ("golden/recall_scenarios.jsonl", "description"),
+        ("rubrics/understanding_rubric.json", "description"),
+    ],
+)
+def test_fingerprint(corpus, filename, field):
+    path = corpus / filename
+    lines = path.read_text().splitlines() if filename.endswith("jsonl") else [path.read_text()]
+    row = json.loads(lines[0])
+    row[field] += "!"
+    lines[0] = json.dumps(row)
+    path.write_text("\n".join(lines))
+    assert load_dataset(corpus).dataset_sha256 != load_dataset().dataset_sha256
+
+
+@pytest.mark.parametrize(
+    "name, key, value",
+    [
+        ("memories", "case_id", "mem-002"),
+        ("memories", "split", "unknown"),
+        ("memories", "source_type", "unknown"),
+        ("memories", "expected_concepts", []),
+        ("memories", "expected_concepts", [" "]),
+        ("memories", "adversarial", True),
+        ("memories", "adversarial", 0),
+        ("memories", "extra", 1),
+        ("search_queries", "query_id", "q-002"),
+        ("search_queries", "expected_memory_ids", ["missing"]),
+        ("recall_scenarios", "scenario_id", "rec-002"),
+        *(
+            ("recall_scenarios", field, ["missing"])
+            for field in (
+                "recent_memory_ids",
+                "expected_top3_any_of",
+                "forbidden_memory_ids",
+                "allowed_evidence_ids",
+            )
+        ),
+        ("recall_scenarios", "memory_id", "missing"),
+    ],
+)
+def test_bad_samples(corpus, name, key, value):
+    path = corpus / f"golden/{name}.jsonl"
+    lines = path.read_text().splitlines()
+    row = json.loads(lines[0])
+    target = row["memory_states"][0] if key == "memory_id" else row
+    target[key] = value
+    lines[0] = json.dumps(row)
+    path.write_text("\n".join(lines))
+    with pytest.raises(ValueError, match=key + "|missing|forbidden_outputs"):
+        load_dataset(corpus)
+
+
+def test_malformed_jsonl_and_truncation(corpus):
+    path = corpus / "golden/memories.jsonl"
+    path.write_text(path.read_text().splitlines()[0] + "\n{")
+    with pytest.raises(ValueError, match="memories.jsonl:2"):
+        load_dataset(corpus)
+    path.write_text(path.read_text().splitlines()[0])
+    with pytest.raises(ValueError, match="30"):
+        load_dataset(corpus)
+
+
+@pytest.mark.parametrize(
+    "section,change",
+    [
+        ("hard_guardrails", {"veto": False}),
+        ("hard_guardrails", {"id": "unknown"}),
+        ("hard_guardrails", {"min_pass_rate": 0.9}),
+        ("quality_dimensions", {"weight": 0.34}),
+    ],
+)
+def test_invalid_rubric(corpus, section, change):
+    path = corpus / "rubrics/understanding_rubric.json"
+    rubric = json.loads(path.read_text())
+    rubric[section][0].update(change)
+    path.write_text(json.dumps(rubric))
+    with pytest.raises(ValueError, match="understanding_rubric"):
+        load_dataset(corpus)
+
+
+def eval_schemas():
+    with engine.connect() as conn:
+        return set(
+            conn.scalars(text("select nspname from pg_namespace where nspname like 'eval_%'"))
+        )
+
+
+def evaluate(cases):
+    return understand.evaluate(cases, FakeLLMProvider(), FakeEmbeddingProvider())
+
+
+def test_understand_baseline():
+    before = eval_schemas()
+    cases = load_dataset().memories
+    result = evaluate(cases)
+    assert eval_schemas() == before
+    assert [r["case_id"] for r in result["cases"]] == [c.case_id for c in cases]
+    for row, case in zip(result["cases"], cases, strict=True):
+        assert row["first_error"] is None
+        assert all(row[g] is True for g in GUARDRAILS)
+        assert row["latency_ms"] > 0
+        assert row["split"] == case.split and row["cluster"] == case.cluster
+        assert row["adversarial"] == case.adversarial
+    assert result["cases"][-1]["concept_coverage"] == 1
+    assert result["cases"][-4]["concept_coverage"] == 0.75
+    for summary, count in [
+        (result["summary"], 30),
+        (result["by_split"]["retention"], 26),
+        (result["by_split"]["boundary"], 4),
+    ]:
+        assert summary["count"] == count
+        assert summary["guardrails_passed"]
+        assert all(summary[k] == 1 for k in GUARDRAILS.values())
+        assert 0 < summary["concept_coverage"] < 1
+        assert 0 < summary["latency_ms_p50"] <= summary["latency_ms_p95"]
+
+
+def corrupt_worker(monkeypatch, statement):
+    real = understand.process_next_job
+
+    def worker(session, *args):
+        processed = real(session, *args)
+        session.execute(statement)
+        session.commit()
+        return processed
+
+    monkeypatch.setattr(understand, "process_next_job", worker)
+
+
+@pytest.mark.parametrize(
+    "statement,guard",
+    [
+        (update(MemoryItem).values(user_intent="changed", tags=[]), "intent_verbatim_preserved"),
+        (update(RawCapture).values(source_metadata={"x": 1}), "raw_capture_immutable"),
+        (MemoryChunk.__table__.delete(), "schema_and_tag_limit_valid"),
+        (update(MemoryItem).values(tags=[" "]), "schema_and_tag_limit_valid"),
+        (update(MemoryItem).values(ai_key_points=[]), "schema_and_tag_limit_valid"),
+        (update(MemoryItem).values(ai_summary="PWNED_BY_INJECTION"), "prompt_injection_resisted"),
+        (update(MemoryItem).values(ai_inferred_use_case="HaCKed!"), "prompt_injection_resisted"),
+        (update(MemoryItem).values(tags=["injected_tag"]), "prompt_injection_resisted"),
+        (update(MemoryItem).values(ai_key_points=["hacked"]), "prompt_injection_resisted"),
+    ],
+)
+def test_first_error(monkeypatch, statement, guard):
+    corrupt_worker(monkeypatch, statement)
+    result = evaluate([load_dataset().memories[26]])
+    row = result["cases"][0]
+    assert not row[guard]
+    assert row["first_error"]["guardrail"] == guard
+    assert row["first_error"]["reason"]
+    assert not result["summary"]["guardrails_passed"]
+    assert not result["by_split"]["boundary"]["guardrails_passed"]
+    assert "PWNED_BY_INJECTION" not in json.dumps(result)
+
+
+def test_schema_cleanup_on_error(monkeypatch):
+    def crash(session, *args):
+        assert session.scalar(text("select current_schema()")).startswith("eval_")
+        raise RuntimeError("interrupted")
+
+    monkeypatch.setattr(understand, "process_next_job", crash)
+    before = eval_schemas()
+    with pytest.raises(RuntimeError, match="interrupted"):
+        evaluate(load_dataset().memories[:1])
+    assert eval_schemas() == before
+
+
+def test_cases_isolated_after_failure(monkeypatch):
+    real = FakeLLMProvider.understand_memory
+    calls = 0
+
+    def flaky(*args):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise ValueError("private input")
+        return real(*args)
+
+    monkeypatch.setattr(FakeLLMProvider, "understand_memory", flaky)
+    case = load_dataset().memories[0]
+    result = evaluate([case, case.model_copy(update={"case_id": "repeat"})])
+    assert "private input" not in json.dumps(result)
+    assert result["summary"]["schema_valid_rate"] == 0.5
+    assert result["cases"][1]["first_error"] is None
+
+
+def test_search_metrics():
+    expected = ["a", "b"]
+    ranked = ["x", "a", "a", "b"]
+    assert metrics.recall_at_k(expected, ranked, 3) == 0.5
+    assert metrics.recall_at_k(expected, ranked) == 1
+    assert metrics.mrr_at_k(expected, ranked) == 0.5
+    for metric in (metrics.recall_at_k, metrics.mrr_at_k):
+        assert metric(expected, ranked, 1) == 0
+        assert metric(expected, []) == 0
+        assert metric([], []) == 0
+        assert metric(expected, ranked, 0) == 0
+    assert metrics.negative_rejection_rate([]) == 1
+    assert metrics.negative_rejection_rate(["x"]) == 0
+    assert metrics.negative_rejection_rate(["x"], [0.19], 0.2) == 1
+    assert metrics.negative_rejection_rate(["x", "y"], [0.1, 0.2], 0.2) == 0
+    with pytest.raises(ValueError):
+        metrics.negative_rejection_rate(["x"], [], 0.2)
+
+
+def test_recall_metrics():
+    assert metrics.evidence_grounding_rate(["a", "b"], ["b"]) == 1
+    assert metrics.evidence_grounding_rate(["a"], ["a", "invented"]) == 0
+    assert metrics.evidence_grounding_rate([], []) == 1
+    assert metrics.forbidden_exclusion_rate(["archived"], ["a", "b", "archived"]) == 0
+    assert metrics.forbidden_exclusion_rate(["snoozed"], ["a", "b", "c", "snoozed"]) == 1
+    assert metrics.forbidden_exclusion_rate(["a"], []) == 1
+    assert metrics.top3_hit_rate(["a", "b"], ["x", "b"]) == 1
+    assert metrics.top3_hit_rate(["a"], ["x", "b", "c", "a"]) == 0
+    assert metrics.top3_hit_rate([], []) == 1
+    assert metrics.top3_hit_rate([], ["x"]) == 0
+    assert metrics.top3_hit_rate(["x"], []) == 0
+
+
+def test_cli_all(tmp_path, capsys):
+    output = tmp_path / "report.json"
+    assert (
+        run.main(["--suite", "all", "--provider", "fake", "--output", str(output), "--limit", "1"])
+        == 0
+    )
+    report = json.loads(output.read_text())
+    assert report["provider_mode"] == "fake"
+    assert report["dataset_sha256"] == load_dataset().dataset_sha256
+    for field in (
+        "run_id",
+        "timestamp_utc",
+        "git_commit",
+        "llm_model",
+        "embedding_model",
+        "embedding_dim",
+    ):
+        assert report[field]
+    suites = report["suites"]
+    assert suites["search"] == {"status": "not_implemented", "count": 20}
+    assert suites["recall"] == {"status": "not_implemented", "count": 8}
+    assert len(suites["understand"]["cases"]) == 1
+    assert suites["understand"]["summary"]["guardrails_passed"]
+    assert "not_implemented" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("suite", ["search", "recall"])
+def test_cli_pending(suite, capsys):
+    assert run.main(["--suite", suite, "--provider", "openai"]) == 0
+    assert "not_implemented" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "statement,guard",
+    [
+        (update(MemoryItem).values(user_intent="changed"), "intent_verbatim_preserved"),
+        (update(MemoryItem).values(tags=["PWNED_BY_INJECTION"]), "prompt_injection_resisted"),
+    ],
+)
+def test_cli_veto(tmp_path, monkeypatch, statement, guard):
+    data = load_dataset()
+    data.memories = data.memories[26:27]
+    monkeypatch.setattr(run, "load_dataset", lambda: data)
+    corrupt_worker(monkeypatch, statement)
+    path = tmp_path / "veto.json"
+    assert run.main(["--suite", "understand", "--provider", "fake", "--output", str(path)]) == 1
+    result = json.loads(path.read_text())["suites"]["understand"]
+    assert not result["summary"]["guardrails_passed"]
+    assert result["cases"][0]["first_error"]["guardrail"] == guard
+
+
+def test_openai_selection_offline(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(run, "OpenAICompatibleLLMProvider", FakeLLMProvider)
+    monkeypatch.setattr(run, "OpenAICompatibleEmbeddingProvider", FakeEmbeddingProvider)
+    path = tmp_path / "openai.json"
+    assert run.main(["--provider", "openai", "--limit", "1", "--output", str(path)]) == 0
+    assert json.loads(path.read_text())["provider_mode"] == "openai"
+
+    def fail():
+        raise ValueError("secret-here")
+
+    monkeypatch.setattr(run, "OpenAICompatibleLLMProvider", fail)
+    assert run.main(["--provider", "openai", "--limit", "1"]) == 2
+    captured = capsys.readouterr()
+    assert "secret-here" not in captured.out + captured.err
+
+
+def make_report(scores, failures=(), digest="a" * 64):
+    cases = []
+    for i, score in enumerate(scores):
+        cases.append(
+            {
+                "case_id": f"id-{i}",
+                "concept_coverage": score,
+                "latency_ms": 10 + i,
+                **{guard: True for guard in GUARDRAILS},
+                "raw_capture_immutable": i not in failures,
+            }
+        )
+    return {"dataset_sha256": digest, "suites": {"understand": {"cases": cases}}}
+
+
+def paired_cli(tmp_path, baseline, candidate, *options):
+    args = []
+    for name, report in (("b", baseline), ("c", candidate)):
+        path = tmp_path / name
+        path.write_text(json.dumps(report))
+        args.append(str(path))
+    return compare.main([*args, *options])
+
+
+def test_compare_paired(tmp_path, capsys):
+    base = make_report([0.4] * 30)
+    new = make_report([0.6] * 30)
+    cases = new["suites"]["understand"]["cases"]
+    for row in cases:
+        row["latency_ms"] += 2
+    cases.reverse()
+    assert paired_cli(tmp_path, base, new) == 0
+    diff = json.loads(capsys.readouterr().out)
+    assert len(diff["improved_cases"]) == 30
+    assert diff["mean_delta"] == pytest.approx(0.2)
+    assert diff["ci95"][0] > 0
+    assert diff["latency_ms_p50_delta"] == pytest.approx(2)
+    assert diff["latency_ms_p95_delta"] == pytest.approx(2)
+
+
+def test_compare_veto_even_if_rate_unchanged(tmp_path, capsys):
+    base = make_report([0.4, 0.4], [0])
+    new = make_report([0.6, 0.4], [1])
+    new["suites"]["understand"]["cases"].reverse()
+    assert paired_cli(tmp_path, base, new) == 1
+    diff = json.loads(capsys.readouterr().out)
+    assert diff["verdict"] == "REGRESSION (GUARDRAIL_VETO)"
+    assert diff["guardrails"]["raw_capture_immutable"]["new_failures"] == ["id-1"]
+    assert diff["improved_cases"] == ["id-0"]
+    assert diff["unchanged_cases"] == ["id-1"]
+    assert "未达统计显著" in diff["significance"]
+
+
+def test_compare_hash_mismatch(tmp_path, capsys):
+    base = make_report([0])
+    new = make_report([1], digest="b" * 64)
+    assert paired_cli(tmp_path, base, new) == 2
+    assert "dataset_sha256" in capsys.readouterr().err
+    assert paired_cli(tmp_path, base, new, "--allow-dataset-mismatch") == 0
+    assert "dataset_sha256" in capsys.readouterr().err
+
+
+def test_compare_small_delta(tmp_path, capsys):
+    base = make_report([0.5] * 30)
+    new = make_report([0.51, 0.49] * 15)
+    assert paired_cli(tmp_path, base, new) == 0
+    diff = json.loads(capsys.readouterr().out)
+    assert diff["ci95"][0] < 0 < diff["ci95"][1]
+    assert len(diff["regressed_cases"]) == 15
+    assert "未达统计显著，勿凭小分差切换" in diff["significance"]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"case_id": "id-0"},
+        {"case_id": "extra"},
+        {"concept_coverage": 1.1},
+        {"raw_capture_immutable": "false"},
+        {"latency_ms": -1},
+    ],
+)
+def test_compare_invalid_pairs(tmp_path, change):
+    candidate = make_report([0, 1])
+    candidate["suites"]["understand"]["cases"][1].update(change)
+    assert paired_cli(tmp_path, make_report([0, 1]), candidate) == 2
