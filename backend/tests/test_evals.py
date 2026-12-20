@@ -5,7 +5,7 @@ import pytest
 from sqlalchemy import text, update
 
 from app.core.db import engine
-from app.evals import metrics, run, understand
+from app.evals import compare, metrics, run, understand
 from app.evals.loader import GUARDRAILS, ROOT, load_dataset
 from app.models import MemoryChunk, MemoryItem, RawCapture
 from app.services.llm import FakeEmbeddingProvider, FakeLLMProvider
@@ -315,3 +315,91 @@ def test_openai_selection_offline(monkeypatch, tmp_path, capsys):
     assert run.main(["--provider", "openai", "--limit", "1"]) == 2
     captured = capsys.readouterr()
     assert "secret-here" not in captured.out + captured.err
+
+
+def make_report(scores, failures=(), digest="a" * 64):
+    cases = []
+    for i, score in enumerate(scores):
+        cases.append(
+            {
+                "case_id": f"id-{i}",
+                "concept_coverage": score,
+                "latency_ms": 10 + i,
+                **{guard: True for guard in GUARDRAILS},
+                "raw_capture_immutable": i not in failures,
+            }
+        )
+    return {"dataset_sha256": digest, "suites": {"understand": {"cases": cases}}}
+
+
+def paired_cli(tmp_path, baseline, candidate, *options):
+    args = []
+    for name, report in (("b", baseline), ("c", candidate)):
+        path = tmp_path / name
+        path.write_text(json.dumps(report))
+        args.append(str(path))
+    return compare.main([*args, *options])
+
+
+def test_compare_paired(tmp_path, capsys):
+    base = make_report([0.4] * 30)
+    new = make_report([0.6] * 30)
+    cases = new["suites"]["understand"]["cases"]
+    for row in cases:
+        row["latency_ms"] += 2
+    cases.reverse()
+    assert paired_cli(tmp_path, base, new) == 0
+    diff = json.loads(capsys.readouterr().out)
+    assert len(diff["improved_cases"]) == 30
+    assert diff["mean_delta"] == pytest.approx(0.2)
+    assert diff["ci95"][0] > 0
+    assert diff["latency_ms_p50_delta"] == pytest.approx(2)
+    assert diff["latency_ms_p95_delta"] == pytest.approx(2)
+
+
+def test_compare_veto_even_if_rate_unchanged(tmp_path, capsys):
+    base = make_report([0.4, 0.4], [0])
+    new = make_report([0.6, 0.4], [1])
+    new["suites"]["understand"]["cases"].reverse()
+    assert paired_cli(tmp_path, base, new) == 1
+    diff = json.loads(capsys.readouterr().out)
+    assert diff["verdict"] == "REGRESSION (GUARDRAIL_VETO)"
+    assert diff["guardrails"]["raw_capture_immutable"]["new_failures"] == ["id-1"]
+    assert diff["improved_cases"] == ["id-0"]
+    assert diff["unchanged_cases"] == ["id-1"]
+    assert "未达统计显著" in diff["significance"]
+
+
+def test_compare_hash_mismatch(tmp_path, capsys):
+    base = make_report([0])
+    new = make_report([1], digest="b" * 64)
+    assert paired_cli(tmp_path, base, new) == 2
+    assert "dataset_sha256" in capsys.readouterr().err
+    assert paired_cli(tmp_path, base, new, "--allow-dataset-mismatch") == 0
+    assert "dataset_sha256" in capsys.readouterr().err
+
+
+def test_compare_small_delta(tmp_path, capsys):
+    base = make_report([0.5] * 30)
+    new = make_report([0.51, 0.49] * 15)
+    assert paired_cli(tmp_path, base, new) == 0
+    diff = json.loads(capsys.readouterr().out)
+    assert diff["ci95"][0] < 0 < diff["ci95"][1]
+    assert len(diff["regressed_cases"]) == 15
+    assert "未达统计显著，勿凭小分差切换" in diff["significance"]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"case_id": "id-0"},
+        {"case_id": "extra"},
+        {"concept_coverage": 1.1},
+        {"raw_capture_immutable": "false"},
+        {"latency_ms": -1},
+    ],
+)
+def test_compare_invalid_pairs(tmp_path, change):
+    candidate = make_report([0, 1])
+    candidate["suites"]["understand"]["cases"][1].update(change)
+    assert paired_cli(tmp_path, make_report([0, 1]), candidate) == 2
