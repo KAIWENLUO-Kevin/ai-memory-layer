@@ -483,14 +483,15 @@ def test_unicode_lines(corpus):
     assert load_dataset(corpus).queries[0].notes == row["notes"]
 
 
-def test_samefile_guard(tmp_path, monkeypatch):
+@pytest.mark.parametrize("suffix", ["report.json", ""])
+def test_samefile_guard(tmp_path, monkeypatch, suffix):
     import os
 
     alias = tmp_path / "Evals"
     alias.mkdir()
     monkeypatch.setattr(os.path, "samefile", lambda a, b: a == alias and b == ROOT)
     with pytest.raises(SystemExit):
-        run.main(["--suite", "recall", "--output", str(alias / "report.json")])
+        run.main(["--suite", "recall", "--output", str(alias / suffix)])
     assert not list(alias.iterdir())
 
 
@@ -500,3 +501,29 @@ def test_invalidated_cleanup():
     with pytest.raises(RuntimeError, match="original"), isolated_schema() as conn:
         conn.invalidate()
         raise RuntimeError("original")
+
+
+@pytest.mark.parametrize("always_fails", [False, True])
+def test_search_retries_queued_understand(always_fails):
+    from time import monotonic
+
+    from app.evals.search import evaluate
+
+    times = []
+
+    class Flaky(FakeLLMProvider):
+        def understand_memory(self, *args):
+            times.append(monotonic())
+            if always_fails or len(times) == 1:
+                raise ValueError("transient")
+            return super().understand_memory(*args)
+
+    data = load_dataset()
+    args = (data.memories[:1], data.queries[:1], Flaky(), FakeEmbeddingProvider())
+    if always_fails:
+        with pytest.raises(RuntimeError, match="Incomplete search corpus"):
+            evaluate(*args)
+        assert len(times) == 3 and times[2] - times[1] >= 1.95
+    else:
+        assert evaluate(*args)["corpus_count"] == 1 and len(times) == 2
+    assert times[1] - times[0] >= 0.95

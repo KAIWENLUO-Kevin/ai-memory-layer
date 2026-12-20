@@ -1,7 +1,9 @@
+from functools import lru_cache
 from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from pydantic import SecretStr
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -103,12 +105,25 @@ def get_edges(memory_id: UUID, session: DB) -> list[RelatedMemoryView]:
     return related_memories(session, [memory_id])[memory_id]
 
 
+@lru_cache(maxsize=1)
+def _real_embedder(
+    base_url: str, key: SecretStr, model: str, dim: int
+) -> OpenAICompatibleEmbeddingProvider:
+    # The provider reads endpoint, key and model from settings. Invalidate on rotation.
+    return OpenAICompatibleEmbeddingProvider(dim=dim)
+
+
 def get_embedding_provider() -> EmbeddingProvider:
     try:
         return (
             FakeEmbeddingProvider()
             if settings.use_fake_providers
-            else OpenAICompatibleEmbeddingProvider()
+            else _real_embedder(
+                settings.embedding_base_url,
+                settings.embedding_api_key,
+                settings.embedding_model,
+                settings.embedding_dim,
+            )
         )
     except Exception:  # noqa: BLE001 - redact third-party provider failures
         raise HTTPException(503, "Embedding unavailable") from None

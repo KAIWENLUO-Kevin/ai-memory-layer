@@ -25,17 +25,32 @@ def link_inputs(session: Session, memory_id: UUID) -> tuple[LinkMemoryContext, l
     source = _context(item)
     if item.processing_status != "ready":
         return source, []
-    mean = (
-        select(func.avg(MemoryChunk.embedding))
-        .where(MemoryChunk.memory_id == memory_id)
-        .correlate(None)
-        .scalar_subquery()
+    mean = session.scalar(
+        select(func.avg(MemoryChunk.embedding, type_=MemoryChunk.embedding.type)).where(
+            MemoryChunk.memory_id == memory_id
+        )
     )
-    score = func.max(1 - MemoryChunk.embedding.cosine_distance(mean))
+    if mean is None:
+        return source, []
+
+    distance = MemoryChunk.embedding.cosine_distance(mean)
+    nearest = (
+        select(MemoryChunk.memory_id, distance.label("distance"))
+        .where(
+            MemoryChunk.memory_id != memory_id,
+            distance <= 2,
+            MemoryChunk.memory_id.in_(
+                select(MemoryItem.id).where(MemoryItem.processing_status == "ready")
+            ),
+        )
+        .order_by(distance)
+        .limit(max(settings.link_candidate_k * 8, 64))
+        .subquery()
+    )
+    score = func.max(1 - nearest.c.distance)
     query = (
         select(MemoryItem, score)
-        .join(MemoryChunk)
-        .where(MemoryItem.id != memory_id, MemoryItem.processing_status == "ready")
+        .join(nearest, MemoryItem.id == nearest.c.memory_id)
         .group_by(MemoryItem.id)
         .having(score >= settings.link_min_candidate_similarity, score <= 1)
         .order_by(score.desc(), MemoryItem.created_at.desc(), MemoryItem.id.desc())
@@ -67,6 +82,11 @@ def propose_links(
 def write_edges(session: Session, source_id: UUID, edges: list[ProposedEdge]) -> None:
     if not edges:
         return
+    # Lock unique index entries in the same order even for reciprocal proposals.
+    edges = sorted(
+        edges,
+        key=lambda e: (min(source_id, e.target_memory_id), max(source_id, e.target_memory_id)),
+    )
     stmt = insert(MemoryEdge).values(
         [{"source_memory_id": source_id, **edge.model_dump()} for edge in edges]
     )

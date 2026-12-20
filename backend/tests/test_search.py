@@ -164,3 +164,76 @@ def test_tsvector_exact_terms(session, client, provider, monkeypatch):
     monkeypatch.setattr(settings, "search_min_sparse_score", 1)
     (hit,) = client.post(URL, json={"query": "123 save_snapshot"}).json()["items"]
     assert hit["sparse_score"] == 1 and hit["matched_chunk_index"] == 0
+
+
+@pytest.mark.parametrize("query", ["C++", "A/B 测试", "AI 绘画", "os", "io"])
+def test_ascii_substrings_are_not_hits(session, client, provider, query):
+    add(
+        session,
+        "cache android binary email iostream ostree PostgreSQL location os_name disk_io c_driver",
+    )
+    assert client.post(URL, json={"query": query}).json()["items"] == []
+    mid = add(session, "资料：" + query + " 说明")
+    hits = client.post(URL, json={"query": query}).json()["items"]
+    assert [hit["memory_id"] for hit in hits] == [str(mid)]
+
+
+@pytest.mark.parametrize(
+    "filters",
+    [
+        {"tags": ["  "]},
+        {"tags": ["x" * 101]},
+        {"tags": ["x"] * 21},
+        {"consumption_status": ["inbox"] * 5},
+    ],
+)
+def test_filter_limits(client, provider, filters):
+    assert client.post(URL, json={"query": "ok", **filters}).status_code == 422
+    provider.embed_texts.assert_not_called()
+
+
+def test_dense_filter_before_scan_and_zero_chunks(session, client, provider):
+    # A single ineligible item can occupy even an oversampled global KNN window.
+    add(session, "\n".join(["distractor"] * 205), (1, 0))
+    mid = add(session, "zero\nvalid", (0, 0), tags=["focus"], consumption_status="done")
+    from sqlalchemy import update
+
+    session.execute(
+        update(MemoryChunk)
+        .where(MemoryChunk.memory_id == mid, MemoryChunk.chunk_index == 1)
+        .values(embedding=vector(0.8, 0.6))
+    )
+    session.commit()
+    for filters in [{"tags": ["focus"]}, {"consumption_status": ["done"]}]:
+        (hit,) = client.post(URL, json={"query": "unrelated", **filters}).json()["items"]
+        assert hit["memory_id"] == str(mid) and hit["matched_chunk_index"] == 1
+        assert hit["dense_score"] == pytest.approx(0.8)
+
+
+def test_provider_reuse_and_redaction(client, monkeypatch, request):
+    from pydantic import SecretStr
+
+    from app.api.v1 import routes
+
+    request.addfinalizer(routes._real_embedder.cache_clear)
+    monkeypatch.setattr(settings, "use_fake_providers", False)
+    monkeypatch.setattr(settings, "embedding_api_key", SecretStr(""))
+    response = client.post(URL, json={"query": "private-search"})
+    assert response.status_code == 503 and "private-search" not in response.text
+    factory = Mock(side_effect=lambda **kwargs: object())
+    monkeypatch.setattr(routes, "OpenAICompatibleEmbeddingProvider", factory)
+    monkeypatch.setattr(settings, "embedding_api_key", SecretStr("offline-test"))
+    one = routes.get_embedding_provider()
+    assert routes.get_embedding_provider() is one
+    monkeypatch.setattr(settings, "embedding_model", "other")
+    assert routes.get_embedding_provider() is not one
+    monkeypatch.setattr(settings, "embedding_api_key", SecretStr("rotated-test"))
+    routes.get_embedding_provider()
+    assert factory.call_count == 3
+
+
+def test_unfiltered_dense_excludes_nan_distance(session, client, provider):
+    add(session, "zero", (0, 0))
+    mid = add(session, "valid", (1, 0))
+    (hit,) = client.post(URL, json={"query": "unrelated"}).json()["items"]
+    assert hit["memory_id"] == str(mid) and hit["match_sources"] == ["dense"]

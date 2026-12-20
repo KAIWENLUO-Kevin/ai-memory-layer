@@ -130,3 +130,40 @@ def test_link_json():
         message.content = json.dumps({"edges": [edge | change]})
         with pytest.raises(ValidationError):
             provider.link_memories(source, [])
+
+
+def test_fenced_link_json():
+    from uuid import uuid4
+
+    from app.services.llm import LinkMemoryContext
+
+    client = Mock()
+    mid = uuid4()
+    message = SimpleNamespace(
+        content='  ```json\n{"edges":[{"target_memory_id":"'
+        + str(mid)
+        + '","relation_type":"follow_up","strength":0.75,"reason":"ok"}]}\n```  '
+    )
+    client.chat.completions.create.return_value.choices = [SimpleNamespace(message=message)]
+    source = LinkMemoryContext(
+        memory_id=uuid4(), title="test", user_intent=None, tags=[], ai_summary=None
+    )
+    provider = OpenAICompatibleLLMProvider(client)
+    assert provider.link_memories(source, []).edges[0].target_memory_id == mid
+    message.content = message.content.replace("0.75", '"0.75"')
+    with pytest.raises(ValidationError):
+        provider.link_memories(source, [])
+
+
+def test_link_reason_and_context_errors():
+    from uuid import uuid4
+
+    from app.services.llm import LinkMemoryContext, ProposedEdge
+
+    with pytest.raises(ValidationError):
+        ProposedEdge(
+            target_memory_id=uuid4(), relation_type="follow_up", strength=0.9, reason="a" * 501
+        )
+    with pytest.raises(ValidationError) as exc:
+        LinkMemoryContext.model_validate({"title": "private-note"})
+    assert "private-note" not in str(exc.value)

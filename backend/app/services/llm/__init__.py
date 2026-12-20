@@ -35,6 +35,7 @@ Relation = Literal["related_topic", "same_project", "follow_up", "contradicts"]
 
 
 class LinkMemoryContext(BaseModel):
+    model_config = ConfigDict(hide_input_in_errors=True)
     memory_id: UUID
     title: str
     user_intent: str | None
@@ -51,7 +52,7 @@ class ProposedEdge(BaseModel):
     target_memory_id: UUID
     relation_type: Relation
     strength: FiniteFloat = Field(ge=0, le=1, strict=True)
-    reason: str = Field(min_length=1, pattern=r"^[^\x00]+$")
+    reason: str = Field(min_length=1, max_length=500, pattern=r"^[^\x00]+$")
 
 
 class LinkResult(BaseModel):
@@ -119,9 +120,13 @@ def _client(url: str, key: SecretStr) -> OpenAI:
     return OpenAI(base_url=url, api_key=key.get_secret_value(), timeout=30.0, max_retries=0)
 
 
-def _parse_understanding(content: str) -> UnderstandingResult:
+def _strip_json_fence(content: str) -> str:
     fence = re.fullmatch(r"```(?:json)?(.*)```", content.strip(), re.IGNORECASE | re.DOTALL)
-    data = json.loads(fence.group(1) if fence else content)
+    return (fence.group(1) if fence else content).strip()
+
+
+def _parse_understanding(content: str) -> UnderstandingResult:
+    data = json.loads(_strip_json_fence(content))
     if not isinstance(data, dict):
         return UnderstandingResult.model_validate(data)
     fields = {k: v for k, v in data.items() if k in UnderstandingResult.model_fields}
@@ -164,7 +169,7 @@ class OpenAICompatibleLLMProvider:
         if not response.choices:
             raise ValueError("Missing link output")
         return LinkResult.model_validate_json(
-            response.choices[0].message.content or "", strict=True
+            _strip_json_fence(response.choices[0].message.content or ""), strict=True
         )
 
     def understand_memory(

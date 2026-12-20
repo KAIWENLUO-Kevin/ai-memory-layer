@@ -107,7 +107,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.output:
         target = args.output.resolve()
         if target.is_relative_to(ROOT.resolve()) or any(
-            parent.exists() and os.path.samefile(parent, ROOT) for parent in target.parents
+            parent.exists() and os.path.samefile(parent, ROOT)
+            for parent in (target, *target.parents)
         ):
             parser.error("cannot write to the evaluation trust root")
     try:

@@ -1,14 +1,14 @@
 from statistics import fmean
-from time import perf_counter
+from time import perf_counter, sleep
 
-from sqlalchemy import func
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.evals import metrics
 from app.evals.isolation import isolated_schema
 from app.evals.loader import MemoryCase, Query
 from app.evals.understand import latency_stats
-from app.models import MemoryItem
+from app.models import IngestionJob, MemoryItem
 from app.schemas.search import SearchRequest
 from app.services.capture import capture
 from app.services.llm import EmbeddingProvider, LLMProvider
@@ -36,14 +36,25 @@ def evaluate(
         Session(conn, join_transaction_mode="create_savepoint") as session,
     ):
         for case in memories:
-            mid = capture(session, case).memory_id
+            captured = capture(session, case)
+            mid = captured.memory_id
             # now() is constant inside the outer transaction. Preserve insertion
             # order for ties instead of letting random UUIDs decide the ranking.
             session.get_one(MemoryItem, mid).created_at = func.clock_timestamp()
             session.commit()
-            process_next_job(session, llm, embedder, job_type="understand")
-            if mid in ids or session.get_one(MemoryItem, mid).processing_status != "ready":
+            if mid in ids:
                 raise RuntimeError("Incomplete search corpus")
+            while True:
+                process_next_job(session, llm, embedder, job_type="understand")
+                if session.get_one(MemoryItem, mid).processing_status == "ready":
+                    break
+                job = session.get_one(IngestionJob, captured.job_id)
+                if job.status != "queued" or job.attempts >= job.max_attempts:
+                    raise RuntimeError("Incomplete search corpus")
+                # The outer evaluation transaction freezes now(), not clock_timestamp().
+                wait = job.run_after - session.scalar(select(func.clock_timestamp()))
+                session.commit()
+                sleep(max(0.0, wait.total_seconds()))
             ids[mid] = case.case_id
             session.commit()
 

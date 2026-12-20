@@ -85,3 +85,38 @@ PY
 - 为保证先按记忆聚合再取 Top-K，检索执行精确打分，可能扫描所有符合条件的块。HNSW 与 GIN 已建，未验证大库执行计划或压力下的延迟。旧块不会自动重嵌入，重跑 understand 后才会带上下文。
 - 迁移不会自动清洗存量违规边或重复活动任务。现有库升级前应核查冲突。相反方向再次写同一对边时，以最近成功写入的语义方向和属性为准。
 - 仅使用本地 PostgreSQL 和离线 Provider，未调用真实模型。Fake 向量由哈希生成，无法代表真实语义质量。真实模型 Recall@5 ≥ 0.85、负例及关联 Prompt 效果留给 Agent A 与人类联调验收。
+
+## Round 2/3 增量交付
+
+本轮仅修复 Agent A 首轮审查提出的 4 项 Major 和 6 项 Minor。增量范围为 `5bf0941..spec/003-hybrid-search-and-graph`，共一个提交 `fix(spec-003): address round 2 search, graph, provider and eval findings`，含本交付单。审查时可用 `git diff 5bf0941..HEAD -- backend/`。
+
+### 修复核对表
+
+- [x] Major 1 · `app/services/llm/__init__.py` 两条模型路径共用 `_strip_json_fence`，围栏 JSON 可以解析，关联强度为字符串仍被严格拒绝。
+- [x] Major 2 · `app/services/search.py` 分别统计 ASCII 标识符和中文相邻双字，中文完整短语保留精确命中。短标识符在全文和模糊评分之前检查边界，避免下划线分词误报。C++、A/B 测试、AI 绘画、os、io 均覆盖正反例。
+- [x] Major 3 · `app/schemas/search.py` 标签去空白后每项 1–100 字符、最多 20 项，消费状态最多 4 项。违规返回 422，未调用嵌入服务。
+- [x] Major 4 · `app/services/search.py` 无过滤时用余弦距离 KNN 取最多 `max(candidate_k * 8, 200)` 个块。指定标签或消费状态时先过滤再精确打分，205 个更近的无关块不会挤掉合格结果。`app/services/graph.py` 绑定源均值向量，缺失时返回空候选，按距离取最多 `max(link_candidate_k * 8, 64)` 个块后按记忆聚合。
+- [x] Minor 1 · `app/evals/run.py` 对目标自身及祖先检查 samefile，模拟大小写别名直指根目录和子路径均被拒绝。
+- [x] Minor 2 · 图谱在聚合前逐块排除非法距离。零向量和有效块共存时保留有效候选，检索同样排除 NaN。
+- [x] Minor 3 · 图谱批量 upsert 按规范无向 ID 对排序。测试检查实际编译出的插入顺序。
+- [x] Minor 4 · 关联理由最多 500 字符，关联上下文校验错误隐藏输入。
+- [x] Minor 5 · `app/api/v1/routes.py` 按端点、SecretStr 密钥、模型和维度缓存一个真实嵌入 Provider。离线替身验证复用、配置切换与缺凭证脱敏 503。
+- [x] Minor 6 · `app/evals/search.py` 根据数据库时钟等待 understand 的 run_after，沿用任务的 max_attempts。覆盖瞬时失败后成功及持续失败达到三次上限，验证 1 秒、2 秒退避。
+
+增量测试位于 `backend/tests/test_providers.py`、`test_search.py`、`test_graph.py`、`test_evals.py`。上表实现路径相对 `backend/`。沿用 Round 1 复验命令。
+
+### 本轮验收与离线基线
+
+提交前执行 Ruff 检查与格式检查，38 个文件通过。1536 维 123 passed（12.53 秒），8 维 123 passed（11.91 秒）。数据库临时 Schema 残留 0 个，受保护路径无差异。
+
+1536 维 Fake Provider 全套件运行 ID 为 `2eac3100-641c-4bb5-b375-3a0b1223eb9f`。数据集指纹与 Round 1 一致。
+
+| 套件 | 结果 | P50 / P95 |
+| --- | --- | --- |
+| understand | 30 条 completed，四项护栏均 1.0000，概念覆盖 0.6483 | 11.55 / 15.18 ms |
+| search | 20 条 completed，Recall@5 0.9706，MRR@5 0.9706，NegRej 1.0000 | 5.58 / 7.40 ms |
+| recall | 8 条 not_implemented，仍属 M4 | — |
+
+用 `compare --suite search` 配对比较修改前 `5bf0941` 与本轮工作树的独立检索报告，20 题持平、0 改善、0 退化。17 条正例和 3 条负例的三项指标均值差及 95% 区间均为零。q-002 的漏召和 q-007 的次位命中仍在。
+
+在 8 维隔离 Schema 里临时关闭顺序扫描与显式排序偏好，EXPLAIN 显示无过滤搜索和图谱都可用 `ix_memory_chunks_embedding_hnsw`，带标签过滤的检索走精确路径。实际计划由 PostgreSQL 选择。KNN 有限窗口可能被同一记忆的多个块占用，过滤后精确打分的耗时随合格块数增长。本轮未做大库压测、并发死锁压力测试或真实模型联调。

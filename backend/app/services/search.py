@@ -14,23 +14,23 @@ class EmbeddingUnavailable(Exception):
     pass
 
 
-# Collapse chunks before limiting either route. Keep the highest sparse score
-# independently of the display preference for a matching body fragment.
-_SEARCH = text("""
+# A filtered request scores all eligible chunks exactly. Applying filters after
+# a global ANN limit can discard every eligible result.
+_SEARCH_SQL = """
 WITH eligible AS (
     SELECT id,created_at,title,user_intent,ai_summary,tags,canonical_url,consumption_status
     FROM memory_items
     WHERE processing_status='ready'
       AND (CAST(:statuses AS text[]) IS NULL OR consumption_status=ANY(CAST(:statuses AS text[])))
       AND (CAST(:tags AS text[]) IS NULL OR tags && CAST(:tags AS text[]))
-), dense_chunks AS (
-    SELECT c.memory_id,c.chunk_index,c.chunk_text, m.created_at,
-           1-(c.embedding <=> :vector) AS similarity
+), dense_chunks AS MATERIALIZED (
+    SELECT c.memory_id,c.chunk_index,c.chunk_text,m.created_at,c.embedding <=> :vector AS dist
     FROM memory_chunks c JOIN eligible m ON m.id=c.memory_id
+    {dense_order}
 ), dense_best AS (
-    SELECT DISTINCT ON (memory_id) * FROM dense_chunks
-    WHERE similarity BETWEEN :dense_min AND 1
-    ORDER BY memory_id, similarity DESC, chunk_index
+    SELECT DISTINCT ON (memory_id) *, 1-dist AS similarity FROM dense_chunks
+    WHERE 1-dist BETWEEN :dense_min AND 1
+    ORDER BY memory_id, dist, chunk_index
 ), dense AS (
     SELECT *, row_number() OVER w AS rank FROM dense_best
     WINDOW w AS (ORDER BY similarity DESC, created_at DESC, memory_id DESC)
@@ -49,14 +49,19 @@ WITH eligible AS (
 evidence AS MATERIALIZED (
     SELECT memory_id,chunk_index,body,priority,
            tsv @@ plainto_tsquery('simple',:query)
-             OR strpos(lower(body),lower(:query))>0 AS exact,
+             OR (:han_phrase AND body LIKE '%' || :query || '%') AS exact,
            word_similarity(:query,body) AS fuzzy,
-           (SELECT count(*) FROM unnest(CAST(:terms AS text[])) term
-            WHERE strpos(lower(body),term)>0) AS matches
+           (SELECT count(*) FROM unnest(CAST(:words AS text[])) term
+            WHERE term = ANY(regexp_split_to_array(lower(body), '[^a-z0-9_]+')))
+         + (SELECT count(*) FROM unnest(CAST(:pairs AS text[])) term
+            WHERE strpos(body,term)>0) AS matches
     FROM fields
 ), scored AS (
     SELECT memory_id,chunk_index,body,priority,
-           CASE WHEN exact THEN 1.0
+           -- The simple parser splits underscores. Check short identifiers
+           -- before trusting either a tsv hit or a trigram prefix.
+           CASE WHEN :short_words AND matches=0 THEN 0
+                WHEN exact THEN 1.0
                 WHEN :term_count>=4 AND matches<2 THEN fuzzy*fuzzy
                 ELSE (fuzzy + greatest(fuzzy,matches::float / greatest(1,:term_count))) / 2
            END AS similarity
@@ -80,20 +85,29 @@ SELECT m.id AS memory_id,m.title,m.canonical_url,m.user_intent,m.ai_summary,m.ta
 FROM dense d FULL JOIN sparse s USING(memory_id)
 JOIN eligible m ON m.id=coalesce(d.memory_id,s.memory_id)
 ORDER BY score DESC,m.created_at DESC,m.id DESC LIMIT :result_limit
-""").bindparams(bindparam("vector", type_=Vector(settings.embedding_dim)))
+"""
+
+_VECTOR = bindparam("vector", type_=Vector(settings.embedding_dim))
+_SEARCH = text(
+    _SEARCH_SQL.format(dense_order="ORDER BY c.embedding <=> :vector LIMIT :dense_scan_limit")
+).bindparams(_VECTOR)
+_FILTERED_SEARCH = text(_SEARCH_SQL.format(dense_order="")).bindparams(_VECTOR)
 
 
-def _terms(query: str) -> list[str]:
+def _terms(query: str) -> tuple[list[str], list[str]]:
     words = re.findall(r"[a-z0-9_]+", query.lower())
     pairs = re.findall(r"(?=([\u4e00-\u9fff]{2}))", query)
-    return sorted(set(words + pairs))
+    return sorted(set(words)), sorted(set(pairs))
 
 
 def _snippet(body: str, query: str) -> str:
     lowered = body.lower()
     start = lowered.find(query.lower())
     if start < 0:
-        start = max((lowered.find(term) for term in _terms(query)), default=0)
+        words, pairs = _terms(query)
+        positions = [m.start() for m in re.finditer(r"[a-z0-9_]+", lowered) if m.group() in words]
+        positions.extend(lowered.find(pair) for pair in pairs)
+        start = max(positions, default=0)
     start = max(0, start - max(0, (300 - len(query)) // 2))
     return body[start : start + 300]
 
@@ -107,21 +121,27 @@ def search(session: Session, request: SearchRequest, provider: EmbeddingProvider
     except Exception:  # noqa: BLE001 - redact third-party provider failures
         raise EmbeddingUnavailable from None
 
-    terms = _terms(request.query)
+    words, pairs = _terms(request.query)
+    candidate_k = max(request.limit * 4, 20)
+    filtered = request.consumption_status is not None or request.tags is not None
     rows = (
         session.execute(
-            _SEARCH,
+            _FILTERED_SEARCH if filtered else _SEARCH,
             {
                 "query": request.query,
-                "terms": terms,
-                "term_count": len(terms),
+                "words": words,
+                "pairs": pairs,
+                "han_phrase": bool(re.fullmatch(r"[\u4e00-\u9fff]+", request.query)),
+                "short_words": bool(words) and all(len(word) <= 2 for word in words),
+                "term_count": len(words) + len(pairs),
                 "statuses": request.consumption_status,
                 "tags": request.tags,
                 "vector": vector,
                 "dense_min": settings.search_min_dense_similarity,
                 "sparse_min": settings.search_min_sparse_score,
                 "k": settings.search_rrf_k,
-                "candidate_k": max(request.limit * 4, 20),
+                "candidate_k": candidate_k,
+                "dense_scan_limit": max(candidate_k * 8, 200),
                 "result_limit": request.limit,
             },
         )

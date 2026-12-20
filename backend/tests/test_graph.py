@@ -180,3 +180,44 @@ def test_db_guards(session):
                 reason="ok",
             )
         )
+
+
+def test_link_ignores_nan_chunk(session):
+    from app.core.config import settings
+    from app.services.graph import link_inputs
+
+    a, b = seed(session, 2)
+    session.add(
+        MemoryChunk(
+            memory_id=b,
+            chunk_index=1,
+            chunk_text="zero",
+            embedding=[0] * settings.embedding_dim,
+            embedding_model="fake-v1",
+            embedding_dim=settings.embedding_dim,
+            tsv=func.to_tsvector("simple", "zero"),
+        )
+    )
+    session.commit()
+    _, candidates = link_inputs(session, a)
+    assert [c.memory_id for c in candidates] == [b]
+    assert candidates[0].similarity == pytest.approx(1)
+    session.execute(MemoryChunk.__table__.delete().where(MemoryChunk.memory_id == a))
+    assert link_inputs(session, a)[1] == []
+
+
+def test_edge_write_order():
+    from sqlalchemy.dialects import postgresql
+
+    from app.services.graph import write_edges
+    from app.services.llm import ProposedEdge
+
+    a, b, c, d = sorted(uuid4() for _ in range(4))
+    session = Mock()
+    edges = [
+        ProposedEdge(target_memory_id=mid, strength=0.8, relation_type="follow_up", reason="ok")
+        for mid in (d, a, c)
+    ]
+    write_edges(session, b, edges)
+    params = session.execute.call_args.args[0].compile(dialect=postgresql.dialect()).params
+    assert [params[f"target_memory_id_m{i}"] for i in range(3)] == [a, c, d]
