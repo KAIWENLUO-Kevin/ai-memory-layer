@@ -1,16 +1,19 @@
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from unittest.mock import Mock
 from uuid import UUID, uuid4
 
 import pytest
+from fastapi import HTTPException
 from sqlalchemy import select
 
 from app.api.v1.routes import get_llm_provider
 from app.core.config import settings
 from app.main import app
 from app.models import FeedbackAction, MemoryChunk, MemoryEdge, MemoryItem, RawCapture, RecallEvent
+from app.schemas.recall import FeedbackRequest
 from app.services.llm import FakeLLMProvider, OpenAICompatibleLLMProvider, RecallReasonResult
 from app.services.recall import daily_recall
+from app.services.recall.feedback import record_feedback
 
 DAILY = "/api/v1/recall/daily"
 EVENTS = "/api/v1/recall/events"
@@ -199,6 +202,62 @@ def test_cache_refresh_history(session, client, provider):
         assert client.get(url).status_code == 422
 
 
+def test_cached_done_after_cooldown_and_new_feedback(session, client, provider):
+    mid = seed(
+        session,
+        days=60,
+        consumption_status="done",
+        last_interacted_at=NOW - 30 * DAY,
+        next_review_at=NOW,
+    )
+    session.commit()
+    first = daily_recall(session, provider, now=NOW)
+    assert not first.cached and [c.memory_id for c in first.items] == [mid]
+    cached = daily_recall(session, provider, now=NOW)
+    assert cached.cached and cached.items == first.items
+    assert client.post(feedback(mid), json={"action": "done"}).status_code == 201
+    after = daily_recall(session, provider, now=NOW)
+    assert after.cached and not after.items
+    assert provider.generate_recall_reason.call_count == 1
+
+
+@pytest.mark.parametrize("until", ["9999-12-31T23:59:59-12:00", (NOW + 366 * DAY).isoformat()])
+def test_invalid_snooze_until_does_not_write(session, client, until):
+    mid = seed(session)
+    session.commit()
+    result = client.post(feedback(mid), json={"action": "snooze", "snooze_until": until})
+    assert result.status_code == 422
+    assert session.scalar(select(FeedbackAction.id)) is None
+    item = session.get_one(MemoryItem, mid)
+    assert item.consumption_status == "inbox"
+    assert item.last_interacted_at is None and item.next_review_at is None
+
+
+def test_snooze_until_normalizes_offset_at_upper_bound(session, client):
+    mid = seed(session)
+    session.commit()
+    until = NOW + 365 * DAY
+    local = until.astimezone(timezone(timedelta(hours=8)))
+    result = client.post(
+        feedback(mid), json={"action": "snooze", "snooze_until": local.isoformat()}
+    )
+    assert result.status_code == 201
+    normalized = datetime.fromisoformat(result.json()["snooze_until"])
+    assert normalized.tzinfo is UTC and normalized == until
+    assert session.get_one(MemoryItem, mid).next_review_at == until
+
+
+def test_snooze_until_rechecked_under_lock(session):
+    mid = seed(session)
+    session.commit()
+    data = FeedbackRequest.model_construct(action="snooze", snooze_until=NOW + 366 * DAY)
+    with pytest.raises(HTTPException) as exc:
+        record_feedback(session, mid, data)
+    assert exc.value.status_code == 422
+    assert session.scalar(select(FeedbackAction.id)) is None
+    assert session.get_one(MemoryItem, mid).consumption_status == "inbox"
+
+
 def test_feedback(session, client, provider):
     intent = "  原样\r\n保存 "
     mid = seed(session, user_intent=intent)
@@ -246,6 +305,7 @@ def test_feedback(session, client, provider):
     for days, opts in [
         (3, {}),
         (7, {"snooze_days": 7}),
+        (365, {"snooze_days": 365}),
         (None, {"snooze_until": (NOW + DAY).isoformat()}),
     ]:
         result = post("snooze", "snoozed", **opts)

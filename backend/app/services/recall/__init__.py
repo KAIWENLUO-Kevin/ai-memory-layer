@@ -3,7 +3,7 @@
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session, defer
 
 from app.models import MemoryItem, RecallEvent
@@ -80,6 +80,13 @@ def _latest(session: Session, now: datetime):
 
 
 def _cached(session: Session, shown: datetime, now: datetime, limit: int) -> DailyRecallResponse:
+    # Match the ranker's cooldown baseline for done memories without interaction history.
+    last_activity = func.coalesce(MemoryItem.last_interacted_at, MemoryItem.created_at)
+    done_due = and_(
+        last_activity <= now - timedelta(days=30),
+        or_(MemoryItem.next_review_at.is_(None), MemoryItem.next_review_at <= now),
+        or_(MemoryItem.last_interacted_at.is_(None), MemoryItem.last_interacted_at < shown),
+    )
     rows = session.execute(
         select(RecallEvent, MemoryItem)
         .join(MemoryItem)
@@ -88,7 +95,7 @@ def _cached(session: Session, shown: datetime, now: datetime, limit: int) -> Dai
             RecallEvent.surface == "daily_home",
             RecallEvent.shown_at == shown,
             eligible(now),
-            MemoryItem.consumption_status != "done",
+            or_(MemoryItem.consumption_status != "done", done_due),
         )
         .order_by(RecallEvent.rank_position)
         .limit(limit)

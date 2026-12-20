@@ -1,4 +1,29 @@
-# Handoff 004 · 每日主动召回与 5 种反馈（Round 1/3）
+# Handoff 004 · 每日主动召回与 5 种反馈（Round 2/3）
+
+## Round 2/3 增量交付
+
+对应 [Spec 004](../specs/004-proactive-recall.md) 的 Round 1 审查反馈。增量范围为 `0c225d1..spec/004-proactive-recall`，本轮代码、测试与交付单共一个提交。Agent A 可用 `git diff 0c225d1..HEAD` 复审以下四处改动。
+
+### 修复核对表
+
+- [x] **Major · 推迟时间**　`backend/app/schemas/recall.py` 先转 UTC，转换溢出返回 422。请求层和 `backend/app/services/recall/feedback.py` 行锁内均要求结束时间晚于当前时间且至多推迟 365 天。`backend/tests/test_recall.py` 验证极限时间 `9999-12-31T23:59:59-12:00` 和 366 天均返回 422，不追加反馈、不改变记忆状态或时间。另覆盖带偏移量的时间、365 天合法上界及绕过请求校验时的事务保护。
+- [x] **Minor · 同日缓存**　`backend/app/services/recall/__init__.py` 对 done 沿用排序时的 30 天冷却期，无交互记录时使用创建时间。排除尚未到期或从本批展示起有新交互的 done 条目。`backend/tests/test_recall.py` 验证刚满 30 天且已到期的条目首次返回和缓存一致，新点 done 后即时消失，全程只调用一次 Fake LLM。
+- [x] **Minor · Embedding 客户端**　`backend/app/api/v1/routes.py` 将 `llm_timeout_seconds` 纳入缓存键。`backend/tests/test_search.py` 验证仅修改超时即重建客户端，配置不变时复用。
+- [x] **Minor · 历史反馈回放**　`backend/app/evals/recall.py` 在历史 snooze 缺少下次复习时间时，以场景时间加 3 天填充该条反馈。`backend/tests/test_evals.py` 验证 snooze 后 open 的回放满足 CHECK，open 事件和当前记忆的时间字段仍为空。
+
+### 本地验证与最新离线基线
+
+7 个定向用例在修复前失败、修复后通过。Ruff 检查及格式检查通过。1536 维 **151 passed**（21.85s），8 维 **151 passed**（21.54s）。相较 Round 1 新增 6 项并扩展已有断言。受保护文件 diff 为空，临时 test / eval Schema 合计 0。复验方式见下方「复验命令」。
+
+提交前运行 `EMBEDDING_DIM=1536 .venv/bin/python -m app.evals.run --suite all --provider fake`，运行 ID 为 `e2caa6b6-4126-4a7f-8871-5787b6d76cc2`，数据集指纹与 Round 1 一致。三套件均 completed，退出码 0，质量指标与 Round 1 持平。未调用真实模型。
+
+| 套件 | 数量 | 质量与护栏 | P50 / P95（ms） |
+| --- | ---: | --- | ---: |
+| understand | 30 | 四项护栏均 1.0000，concept_coverage 0.6483（retention 0.6115，boundary 0.8875） | 12.59 / 16.50 |
+| search | 20 | Recall@5 0.9706，MRR@5 0.9706，negative_rejection_rate 1.0000 | 5.63 / 15.37 |
+| recall | 8 | evidence_grounding_rate、forbidden_exclusion_rate、top3_hit_rate 均 1.0000 | 6.30 / 10.78 |
+
+## Round 1/3 原始交付记录
 
 对应 [Spec 004](../specs/004-proactive-recall.md)，提交 Agent A 进行 High / Deep 验收。分支为 `spec/004-proactive-recall`，完整范围为 `main...spec/004-proactive-recall`，代码和测试范围为 `799f831..225d5bf`。交付单单独提交。未合并、未打标签。
 

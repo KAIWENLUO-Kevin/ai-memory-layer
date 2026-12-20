@@ -47,7 +47,9 @@ def _replay(session: Session, scenario: Scenario, ids: dict[UUID, str]):
                     memory_id=m.id,
                     action=action,
                     created_at=now - timedelta(days=days),
-                    snooze_until=m.next_review_at if action == "snooze" else None,
+                    snooze_until=(m.next_review_at or now + timedelta(days=3))
+                    if action == "snooze"
+                    else None,
                 )
             )
 

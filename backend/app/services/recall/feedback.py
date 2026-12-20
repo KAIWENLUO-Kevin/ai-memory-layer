@@ -5,7 +5,7 @@ from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
 from app.models import FeedbackAction, MemoryItem, RecallEvent
-from app.schemas.recall import FeedbackRequest, FeedbackResponse
+from app.schemas.recall import MAX_SNOOZE_DAYS, FeedbackRequest, FeedbackResponse
 from app.services.recall.ranking import feedback_score
 
 
@@ -24,8 +24,8 @@ def record_feedback(session: Session, memory_id: UUID, data: FeedbackRequest) ->
         until = None
         if data.action == "snooze":
             until = data.snooze_until or now + timedelta(days=data.snooze_days or 3)
-            if until <= now:
-                raise HTTPException(422, "Snooze must end in the future")
+            if not now < until <= now + timedelta(days=MAX_SNOOZE_DAYS):
+                raise HTTPException(422, f"Snooze must end within the next {MAX_SNOOZE_DAYS} days")
             item.consumption_status = "snoozed"
             item.next_review_at = until
         elif data.action == "open" and item.consumption_status == "snoozed":

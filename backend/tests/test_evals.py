@@ -608,6 +608,45 @@ def test_compare_recall(guard, tmp_path, capsys):
     assert diff["guardrails"][guard]["new_failures"] == ["b"]
 
 
+def test_replay_historical_snooze_without_next_review(session):
+    from datetime import UTC, datetime, timedelta
+
+    from sqlalchemy import select
+
+    from app.evals.loader import Scenario, State
+    from app.evals.recall import _replay
+    from app.models import FeedbackAction
+    from app.services.capture import capture
+
+    case = load_dataset().memories[0]
+    mid = capture(session, case).memory_id
+    state = State(
+        memory_id=case.case_id,
+        age_days=10,
+        consumption_status="inbox",
+        has_user_intent=True,
+        next_review_at=None,
+        recent_feedback=["snooze", "open"],
+    )
+    scenario = Scenario(
+        scenario_id="history",
+        split="boundary",
+        description="Opened after snooze",
+        now_iso=datetime.now(UTC),
+        recent_memory_ids=[],
+        memory_states=[state],
+        expected_top3_any_of=[case.case_id],
+        forbidden_memory_ids=[],
+        allowed_evidence_ids=[],
+    )
+    _replay(session, scenario, {mid: case.case_id})
+    actions = dict(
+        session.execute(select(FeedbackAction.action, FeedbackAction.snooze_until)).all()
+    )
+    assert actions == {"snooze": scenario.now_iso + timedelta(days=3), "open": None}
+    assert session.get_one(MemoryItem, mid).next_review_at is None
+
+
 def test_recall_guardrail_exit(monkeypatch, tmp_path):
     data = load_dataset()
     data.scenarios[0].allowed_evidence_ids = []

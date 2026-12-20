@@ -119,9 +119,9 @@ def get_edges(memory_id: UUID, session: DB) -> list[RelatedMemoryView]:
 
 @lru_cache(maxsize=1)
 def _real_embedder(
-    base_url: str, key: SecretStr, model: str, dim: int
+    base_url: str, key: SecretStr, model: str, dim: int, timeout: float
 ) -> OpenAICompatibleEmbeddingProvider:
-    # The provider reads endpoint, key and model from settings. Invalidate on rotation.
+    # Include all client settings in the cache key, including the shared timeout.
     return OpenAICompatibleEmbeddingProvider(dim=dim)
 
 
@@ -135,6 +135,7 @@ def get_embedding_provider() -> EmbeddingProvider:
                 settings.embedding_api_key,
                 settings.embedding_model,
                 settings.embedding_dim,
+                settings.llm_timeout_seconds,
             )
         )
     except Exception:  # noqa: BLE001 - redact third-party provider failures

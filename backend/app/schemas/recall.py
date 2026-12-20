@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Literal, Self
 from uuid import UUID
 
@@ -8,6 +8,7 @@ from app.schemas.capture import Consumption
 
 RecallSurface = Literal["daily_home", "search", "context_sidebar"]
 Action = Literal["open", "snooze", "done", "not_useful", "archive"]
+MAX_SNOOZE_DAYS = 365
 
 
 class RecallEvidenceSummary(BaseModel):
@@ -54,7 +55,7 @@ class FeedbackRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
     action: Action
     recall_event_id: UUID | None = None
-    snooze_days: int | None = Field(default=None, ge=1, le=365, strict=True)
+    snooze_days: int | None = Field(default=None, ge=1, le=MAX_SNOOZE_DAYS, strict=True)
     snooze_until: AwareDatetime | None = None
 
     @model_validator(mode="after")
@@ -64,8 +65,14 @@ class FeedbackRequest(BaseModel):
             raise ValueError("Snooze parameters require snooze")
         if len(supplied) > 1:
             raise ValueError("Choose one snooze parameter")
-        if self.snooze_until is not None and self.snooze_until <= datetime.now(UTC):
-            raise ValueError("Snooze must end in the future")
+        if self.snooze_until is not None:
+            try:
+                self.snooze_until = self.snooze_until.astimezone(UTC)
+            except OverflowError as exc:
+                raise ValueError("Snooze time is outside the UTC datetime range") from exc
+            now = datetime.now(UTC)
+            if not now < self.snooze_until <= now + timedelta(days=MAX_SNOOZE_DAYS):
+                raise ValueError(f"Snooze must end within the next {MAX_SNOOZE_DAYS} days")
         return self
 
 
