@@ -126,22 +126,22 @@ flowchart TB
 | `embedding` | `VECTOR(1536)` | 稠密向量（维度由配置驱动，默认 1536） |
 | `embedding_model` | `VARCHAR(128)` | 生成该向量的模型名 |
 | `embedding_dim` | `INT NOT NULL` | 向量维度（`CHECK (embedding_dim = vector_dims(embedding))`） |
-| `tsv` | `TSVECTOR` | 全文检索索引列（M3 补齐中文 `pg_trgm` / CJK 索引） |
+| `tsv` | `TSVECTOR` | 全文检索索引列（M3 迁移 `002` 已补齐 `pg_trgm` GIN 索引与 `<=2000` 维 HNSW 向量索引） |
 
 ### 3.4 `memory_edges`（跨记忆关联图）
 | 字段 | 类型 | 说明 |
 | :--- | :--- | :--- |
 | `id` | `UUID PK` | 边 ID |
-| `source_memory_id` | `UUID FK -> memory_items.id` | 起点记忆 |
-| `target_memory_id` | `UUID FK -> memory_items.id` | 终点记忆 |
+| `source_memory_id` | `UUID FK -> memory_items.id ON DELETE CASCADE` | 起点记忆（`002` 迁移补齐防自环、合法类型与规范无向唯一索引） |
+| `target_memory_id` | `UUID FK -> memory_items.id ON DELETE CASCADE` | 终点记忆 |
 | `relation_type` | `VARCHAR(32)` | `related_topic` / `same_project` / `follow_up` / `contradicts` |
 | `strength` | `DOUBLE PRECISION` | 关联强度 `0.0 ~ 1.0` |
 | `reason` | `TEXT NOT NULL` | 简短关联理由 |
 | `created_at` | `TIMESTAMPTZ` | 创建时间 |
 
 ### 3.5 `recall_events` & `feedback_actions`（召回与反馈事件表，Append-Only）
-- **`recall_events`**：`id`, `memory_id`, `surface` (`daily_home` / `search` / `context_sidebar`), `reason_text`, `evidence_memory_ids UUID[]`, `rank_position`, `shown_at`。
-- **`feedback_actions`**：`id`, `memory_id`, `recall_event_id NULL`, `action` (`open` / `snooze` / `done` / `not_useful` / `archive`), `snooze_until NULL`, `created_at`。
+- **`recall_events`**：`id`, `memory_id` (`ON DELETE CASCADE`), `surface` (`daily_home` / `search` / `context_sidebar`), `reason_text`, `evidence_memory_ids UUID[]`, `rank_position` (`>=1`), `shown_at`（`003` 迁移补齐 CHECK 约束与 `(surface, shown_at)` 索引）。
+- **`feedback_actions`**：`id`, `memory_id` (`ON DELETE CASCADE`), `recall_event_id NULL` (`ON DELETE SET NULL`), `action` (`open` / `snooze` / `done` / `not_useful` / `archive`), `snooze_until NULL`, `created_at`（`003` 迁移补齐枚举与 `snooze_until` 一致性 CHECK 及 `(memory_id, created_at)` 索引）。
 
 ### 3.6 `ingestion_jobs`（异步解析任务队列）
 - `id`, `memory_id`, `job_type` (`understand` / `embed` / `link`), `status` (`queued` / `running` / `succeeded` / `failed`), `attempts`, `max_attempts`, `last_error`, `run_after`, `created_at`, `updated_at`。
@@ -180,5 +180,16 @@ flowchart TB
 
 ---
 
-## 5. V1.5 演进预留接口
-- 所有核心读写与检索能力均通过 `/api/v1/*` 暴露，未来接入 **Chrome 侧边栏上下文召回** 与 **MCP Server** 时，只需调用 `POST /api/v1/recall/contextual` 与 `POST /api/v1/search`，无需重写核心记忆层。
+## 5. V1 已实现 REST API 契约总览与 V1.5 预留
+- **M1–M4 已实现的 10 个核心端点（供 M5 Web 与 Chrome 插件直接消费）**：
+  - `GET /api/v1/health`：健康检查与数据库连通性
+  - `POST /api/v1/captures`：端侧/Web 录入与去重入队（`202` / 去重 `200`）
+  - `GET /api/v1/memories`：记忆列表（支持 `consumption_status`、`processing_status`、`limit`、`offset`）
+  - `GET /api/v1/memories/{memory_id}`：记忆详情（含 `ingestion_job` 与双向 `related_memories`）
+  - `POST /api/v1/memories/{memory_id}/retry`：失败记忆人工重试（`202` / 非失败 `409`）
+  - `GET /api/v1/memories/{memory_id}/edges`：双向关联记忆图边查询
+  - `POST /api/v1/search`：混合检索（pgvector + `tsvector` + `pg_trgm` + RRF + 关联边摘要）
+  - `GET /api/v1/recall/daily`：每日主动重现（同日 UTC 幂等复用 + 实时过滤已处理条目 + `?refresh=true`）
+  - `GET /api/v1/recall/events`：主动召回历史事件分页查询
+  - `POST /api/v1/memories/{memory_id}/feedback`：5 种反馈动作闭环（`open` / `snooze` / `done` / `not_useful` / `archive`，`201`）
+- **V1.5 演进预留**：未来接入 **Chrome 侧边栏上下文召回** 与 **MCP Server** 时，只需新增 `POST /api/v1/recall/contextual` 并复用 `/api/v1/search`，无需重写核心记忆层。

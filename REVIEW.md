@@ -14,8 +14,8 @@
 
 | 风险等级 | 具体文件路径与涉及范围 | AI 审查深度 | 验收要求 |
 | :--- | :--- | :--- | :--- |
-| **High** | `backend/alembic/**`、`backend/app/models/**`（核心 Schema 与迁移）、`backend/app/services/llm/**`（凭证/Prompt/模型抽象）、`backend/app/services/recall/**`（排序与防幻觉理由）、`docker-compose.yml`、鉴权与隐私隔离 | `Deep`（3 视角并行 + 核实去噪） | 必须通过测试 + Eval 无回退 + 人类重点确认 |
-| **Medium** | `backend/app/api/**`、`backend/app/services/capture*`、`backend/app/services/understand*`、`backend/app/workers/**`、`backend/app/evals/**`、`web/src/**`、`extension/src/**` | `Standard`（2 视角并行 + 核实） | 确认缺陷全部清零 + 测试通过 |
+| **High** | `backend/alembic/**`、`backend/app/models/**`（核心 Schema 与迁移）、`backend/app/services/llm/**`（凭证/Prompt/模型抽象）、`backend/app/services/recall/**`（排序与防幻觉理由）、`docker-compose.yml`、CORS/鉴权与隐私隔离、`extension/manifest.json`（浏览器权限边界） | `Deep`（3 视角并行 + 核实去噪） | 必须通过测试 + Eval 无回退 + 人类重点确认 |
+| **Medium** | `backend/app/api/**`、`backend/app/services/capture*`、`backend/app/services/search.py`、`backend/app/services/graph.py`、`backend/app/workers/**`、`backend/app/evals/**`、`web/src/**`、`extension/src/**` | `Standard`（2 视角并行 + 核实） | 确认缺陷全部清零 + 测试通过 |
 | **Low** | `docs/**`、`README.md`、独立测试补充（`backend/tests/**`）、纯样式与文案调整 | `Quick`（单次聚焦检查） | 基础检查通过即可 |
 
 ---

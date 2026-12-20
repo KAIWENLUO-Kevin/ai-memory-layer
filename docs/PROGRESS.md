@@ -37,6 +37,7 @@
 | 2026-12-20 | M3 中文检索与向量索引选型 | **PostgreSQL 原生 `pg_trgm`（GIN `gin_trgm_ops`）+ 现有 `tsvector('simple')` 双路稀疏 + `embedding_dim <= 2000` 建 HNSW 索引** | 零额外 Docker 镜像依赖，同时在 `002` 迁移收紧 `memory_edges` 与 `ingestion_jobs` 约束 |
 | 2026-12-20 | M3 模型联调与收口策略 | **开发/单测保持 Fake Provider 离线可复现；M3 验收时由人类提供真实 API Key 跑首次真实基线**；一并收口 Spec 002 遗留 3 项 Minor 并扩展 `compare.py --suite search` | [003-hybrid-search-and-graph.md](./specs/003-hybrid-search-and-graph.md) |
 | 2026-12-20 | M4 每日重现缓存与收口策略 | **`GET /api/v1/recall/daily` 同日幂等复用（实时剔除已处理条目）+ `?refresh=true` 强制刷新**；顺手收口 `LLM_TIMEOUT_SECONDS` 可配（默认 60s）与 `evals/understand.py` 瞬时重试；沿用离线开发 + 验收阶段真实模型全三套件联调 | [004-proactive-recall.md](./specs/004-proactive-recall.md) |
+| 2026-12-20 | 真实模型联调基线配置 | **SiliconFlow OpenAI-Compatible（`deepseek-ai/DeepSeek-V3` + `BAAI/bge-m3` 1024 维 + `SEARCH_MIN_DENSE_SIMILARITY=0.50` + `LLM_TIMEOUT_SECONDS=60.0`）** | 仅存本地 `.env`（严禁入库）；M3 `search` 与 M4 `recall` 真实基线均达 `1.0000` |
 
 ---
 
@@ -83,9 +84,10 @@
 
 ## 6. 给下一位 Agent A 的隐性风险、未决问题与遗留清单（重要备注）
 
-### 6.1 M5 前端与插件开发注意点（来自 M4 Deep 审查）
-1. **`FeedbackRequest` 显式 `null` 约束**：`POST /api/v1/memories/{id}/feedback` 对 `snooze_days` / `snooze_until` 使用 `model_fields_set` 严格校验——前端构造 JSON 请求体时，**未使用的字段必须省略（不要传 `snooze_days: null` 或 `snooze_until: null`）**，避免触发 `422`。
-2. **V1.5 性能演进备忘**：`ranking.py` 目前对候选与近期锚点做小规模全量 chunk 自连接（个人知识库数百条级约 ~6ms 极快）；若未来单用户收藏超过 2,000+ 条，可在 V1.5 改为按近期锚点截断 Top-20 并走 HNSW KNN 召回。
+### 6.1 M5 前端与插件开发注意点（来自 M4 Deep 审查与端到端联调准备）
+1. **`FeedbackRequest` 显式 `null` 约束**：`POST /api/v1/memories/{id}/feedback` 对 `snooze_days` / `snooze_until` 使用 `model_fields_set` 严格校验——前端构造 JSON 请求体时，**未使用的字段必须省略（不要传 `snooze_days: null` 或 `snooze_until: null`）**，避免触发 `422`；且 `snooze_until` 必须严格落在 `(now, now + 365 days]` 内。
+2. **后端联调启动前提**：10 个 `/api/v1/*` 接口已全部实现（清单见 [ARCHITECTURE.md](./ARCHITECTURE.md) §5）；进入 M5 联调真实后端时，需注意：① 在 FastAPI 补最小白名单 CORS（允许本地 Next.js `http://localhost:3000` 与 Chrome Extension）；② 若本地开发库之前曾以 `EMBEDDING_DIM=1536` 迁移过而当前 `.env` 为 `1024`（`BAAI/bge-m3`），启动 Worker 前需对齐主库迁移维度（`verify_embedding_dim` 会主动保护报错）；③ 本地需同时运行 `uvicorn app.main:app` 与 `python -m app.workers.ingestion_worker`。
+3. **V1.5 性能演进备忘**：`ranking.py` 目前对候选与近期锚点做小规模全量 chunk 自连接（个人知识库数百条级约 ~6ms 极快）；若未来单用户收藏超过 2,000+ 条，可在 V1.5 改为按近期锚点截断 Top-20 并走 HNSW KNN 召回。
 
 ### 6.2 已清零的历史遗留
 - M1 4 项架构备忘、M2 3 项 Minor、M3 真实联调沉淀的 2 项改进（`LLM_TIMEOUT_SECONDS=60.0` 可配、`evals/understand.py` 瞬时超时有界重试）均已全部收口清零。
