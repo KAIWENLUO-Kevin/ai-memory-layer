@@ -133,3 +133,34 @@ docker compose exec -T db psql -U memory -d postgres -Atc "SELECT count(*) FROM 
 - Chrome 扩展可直接加载的目录、清单、图标和入口已检查，`find extension -name node_modules` 为空。没有代替人类在 Chrome 安装插件，真实站点、快捷键冲突、弹窗交付给 Worker 后立即关闭、断网及恢复均待 Layer A。Worker 意外终止、网络异常或超时不保证送达。清洗覆盖已知凭据模式，无法识别正文内所有敏感信息。
 - 后端 pending 时 cleaned_markdown 可为空，详情先展示可用的意图和安全外链，接口提供正文后再展示。ready 后 link 仍可能运行。处理中双流合并需要读取到当前页的前缀，深分页开销随页数上升，两个请求间并发状态变化不具备数据库快照一致性。
 - 未测真实模型，未运行 Playwright 套件。Layer A 的 E2E-01 至 05 和 High / Deep 审查由 Agent A 与人类合并前完成。Layer B 尚未充分验证。请分开记录真实站点清单及抽取完整率口径、端侧 DOM 耗时、Capture API 样本数与 P95、点击至看到结果耗时、后台 understand + link 耗时，注明环境和模型。当前没有证据宣称达到 95％ 或 P95 <300 ms。
+
+## Round 2/3 · 四项增量修复
+
+- 分支 `spec/005-web-and-extension`，Round 1 基线 `97f3aa2`，修复与测试提交 `fa18673783c414781b2ef9504f50e0444131f03f`。实现和测试共 11 个文件，交付单单独提交。Agent A 可用 `git diff 97f3aa2..HEAD` 复审本轮内容。
+- 先添加 9 项回归测试。在未改动实现的基线上执行 `npm run test`，退出码 1，8 项复现失败、54 项通过，其中常驻顶部入口对照组通过。修复后 62 项全部通过，保留原有 53 项测试和断言。
+
+### 缺陷、复现与修复
+
+| 问题 | 红灯复现 | 修复与边界覆盖 |
+| --- | --- | --- |
+| Major #1 首条录入弹窗消失 | 首页和收件箱分别从空态提交。列表渲染第一条记忆后，原 dialog 已不在文档中。 | Shell 持有唯一常驻弹窗与打开状态，两个空态按钮通过 Context 调用同一打开函数。新增 `first-capture.test.tsx` 三组真实 Shell 与页面组合，共用 Shell 的 QueryClient。先确认 0→1 的条目已渲染，再检查原弹窗仍打开、入队提示可见、详情链接使用响应的 memory_id，关闭后从顶部重开为空白表单。`capture.test.tsx` 也通过 Shell 测试顶部入口。 |
+| Major #2 整秒排在同秒小数之前 | 两种处理状态合并时，整秒 UUID 尾号 f 的条目错误排在 .500000Z 之前。 | `lists.ts` 拆分整秒和小数，仅将小数补齐至 6 位，按时间与 UUID 依次做确定性降序比较。`memory.test.tsx` 验证整秒、1 和 2 微秒、.5 与 .500000、Z 与 +00:00、同刻 UUID 次序及连续四页的实际条目与下一页探测项。 |
+| Major #3 只读内容丢失 | false 和 FALSE 根节点回退到其他正文，内部只读段落丢失，局部选区模式错误变成 article。 | `extractor.js` 在自包含的 extract 内仅排除非 false 的 contenteditable 节点。`extension.test.ts` 增加 4 项，核对只读根节点、内部段落、大小写、局部选区精确文本和 selection 模式。空值、true、plaintext-only、可编辑祖先内的只读后代、表单、密码与隐藏内容继续过滤。 |
+| Minor #1 跨日点击无响应 | 旧日请求已成功，仅调整系统时间跨日，未触发定时器或 visibilitychange，点击后新日期 Query Key 仍不存在。 | `useDay` 暴露稳定 sync 回调，跨日点击同步日期并重新安排单一定时器，卸载清理监听与定时器。`views.test.tsx` 验证新键成功、只增加一次普通请求、无 refresh=true，推进至原定时器截止时间后无重复。原有前台跨日、同日手动强刷测试仍通过。 |
+
+### 交付验证
+
+以下命令最终退出码均为 0。首次类型检查指出新增排序夹具缺字段，已补齐 MemoryView 类型字段后重新运行全套 Web 验证。
+
+| 目录 | 命令 | 结果 |
+| --- | --- | --- |
+| backend | `ruff check . && ruff format --check .` | All checks passed，49 files already formatted |
+| backend | `EMBEDDING_DIM=1536 pytest -q` | 172 passed in 23.81s |
+| backend | `EMBEDDING_DIM=8 pytest -q` | 172 passed in 24.04s |
+| web | `npm run typecheck`、`npm run lint` | 均无诊断 |
+| web | `npm run test` | 6 个文件，62/62，含 api 6、capture 8、first-capture 3、extension 18、memory 18、views 9 |
+| web | `npm run build` | Next 16.5.3 编译与类型检查通过，静态页面 5/5，详情动态路由正常 |
+
+- 数据库沿用 Round 1 独立库流程。先确认库名空闲并从 template0 新建，核验空库与实际连接后迁移，确认 revision 003、七张业务表归属、Fake providers 和 1536 维。两组 pytest 使用各自隔离 Schema。结束后再次核验并仅删除本轮新建的独立库，查询结果 `memory_e2e remaining 0`。
+- 已检查 `git diff --check`、`--stat`、`--name-only` 的 `97f3aa2..HEAD` 增量以及暂存区和工作区。用户原有 PRD 修改与未跟踪文件未纳入提交。未改后端、迁移、受保护文档或 evals。
+- 本轮使用 Vitest、RTL、模拟网络、DOM 及假时钟，未重新执行真实浏览器 E2E。待人工复核两个空态与顶部入口的原生弹窗关闭和重开、真实处理队列的跨页排序、Chrome 插件在只读文章中的精确选区和编辑区过滤，以及后台节流跨 UTC 午夜后的首次点击。Layer A/B 与最终验收仍由 Agent A 和人类负责。
