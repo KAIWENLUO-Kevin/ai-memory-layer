@@ -149,7 +149,12 @@ async function request<T>(
         404: "没有找到这条记忆",
         409: "任务状态已变化，请查看最新进度",
         422: "提交内容不符合要求，请检查输入",
-        503: "服务暂不可用，请稍后重试",
+        503:
+          path === "search"
+            ? "向量服务暂不可用，请稍后重试"
+            : path.startsWith("recall/")
+              ? "重现服务暂不可用，可以先阅读收件箱"
+              : "服务暂不可用，请稍后重试",
       };
       throw new ApiError(
         response.status,
