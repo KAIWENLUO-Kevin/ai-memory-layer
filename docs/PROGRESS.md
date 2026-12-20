@@ -1,19 +1,23 @@
 # PROGRESS.md — 项目进度与关键决策看板
 
 > **维护者**：Agent A（产品与总负责人）
-> **最后更新**：2026-12-20（Spec 004 已定稿并下发，等待 Agent B 在 `spec/004-proactive-recall` 分支开发）
+> **最后更新**：2026-12-20（M4 / Spec 004 封版落盘并完成真实模型 `recall` 基线验证，后端核心闭环全部打通，准备启动 M5 / Spec 005）
 
 ---
 
 ## 1. 当前所处阶段与交接指针
 
-- **当前分支与基线**：`main`（已合并 `Spec 001`、`Spec 002` 与 `Spec 003`，最新里程碑标签 **`v0.3.0-spec003`**，远端 `origin` = `https://github.com/KAIWENLUO-Kevin/ai-memory-layer.git`）
+- **当前分支与基线**：`main`（已合并 `Spec 001`、`Spec 002`、`Spec 003` 与 `Spec 004`，最新里程碑标签 **`v0.4.0-spec004`**，远端 `origin` = `https://github.com/KAIWENLUO-Kevin/ai-memory-layer.git`）
 - **已完成里程碑**：
   - `Phase 0`（产品 PRD + 系统架构定稿）
   - `M1 / Spec 001`（后端基础骨架 + 7 张 pgvector 表 + 模型抽象层 + 异步捕获与三阶段无锁 Worker）→ Tag **`v0.1.0-spec001`**
   - `M2 / Spec 002`（`evals/` 评测可信根 + `backend/app/evals/` 运行器、指标器与同题配对比较器）→ Tag **`v0.2.0-spec002`**
   - `M3 / Spec 003`（`002` 迁移与 `pg_trgm`/HNSW/图与队列硬约束 + 上下文感知混合检索 RRF + Memory Graph 异步 `link` 管线 + `--suite search` 评测与配对比较 + 首次真实模型基线验证）→ Tag **`v0.3.0-spec003`**
-- **下一步行动者**：**Agent B（开发工程师）** 从最新 `main` 切出 **`spec/004-proactive-recall`** 分支，按 [docs/specs/004-proactive-recall.md](./specs/004-proactive-recall.md) 执行 TDD 开发并提交 `docs/handoffs/004-handoff.md`；随后交由 **Agent A** 按 `Deep` 审查标准验收，并使用本地 `.env`（SiliconFlow `DeepSeek-V3` + `BAAI/bge-m3`）跑出首次全三套件（`understand` + `search` + `recall`）真实模型基线。
+  - `M4 / Spec 004`（`003` 迁移与 `recall_events`/`feedback_actions` 约束索引 + Proactive Recall Engine 多因子打分与防幻觉推荐理由 + 同日幂等缓存 + 5 种反馈动作闭环 + `--suite recall` 评测与配对比较 + 真实模型 `recall` 8/8 全满验证）→ Tag **`v0.4.0-spec004`**
+- **下一步行动者**：下一位 **Agent A** 启动 **Phase 5 / M5（Spec 005：Next.js Web 主应用 + Chrome Manifest V3 端侧捕获插件）**：
+  1. 确认本机已安装 Node.js（≥20 LTS）与 `npm`/`npx`（顺便可装 `obra/superpowers`）；
+  2. 编写 `docs/specs/005-web-and-extension.md`（含 FastAPI CORS 最小白名单配置、Web 首页 Today Resurface + Knowledge Inbox + Hybrid Search + Memory Detail & Graph + 5 种反馈按钮、Chrome MV3 一键端侧 DOM 抓取 + `user_intent` 弹窗）并提交到 `main`；
+  3. 输出可直接复制给 **Agent B** 的启动提示词，让 Agent B 从最新 `main` 切出 **`spec/005-web-and-extension`** 分支开发。
 
 ---
 
@@ -44,49 +48,49 @@
 | `001` | M1: 后端骨架、7 表 Schema、模型抽象层与异步捕获管线 | `Done` | Agent B → A | 3 / 3 | `v0.1.0-spec001` | [001-spec](./specs/001-foundation-and-capture.md) / [001-handoff](./handoffs/001-handoff.md)；29/29 tests |
 | `002` | M2: Eval 基准集可信根、离线评测 Harness 与配对比较器 | `Done` | Agent A + B → A | 1 / 3 | `v0.2.0-spec002` | [002-spec](./specs/002-eval-harness.md) / [002-handoff](./handoffs/002-handoff.md)；84/84 tests |
 | `003` | M3: 混合检索（RRF）与 Memory Graph 自动关联 | `Done` | Agent B → A | 2 / 3 | `v0.3.0-spec003` | [003-spec](./specs/003-hybrid-search-and-graph.md) / [003-handoff](./handoffs/003-handoff.md)；123/123 tests；真实模型 `Recall@5 = 1.0000` |
-| `004` | M4: Proactive Recall Engine 与 5 种反馈动作闭环 | `Ready for Dev` | Agent B (`spec/004-proactive-recall`) | - | - | [004-spec](./specs/004-proactive-recall.md)（含 M3 两项超时/重试改进与 `compare.py --suite recall`） |
-| `005` | M5: Next.js Web 主应用 + Chrome 端侧捕获插件 | `Pending` | Agent A → B (`spec/005-web-and-extension`) | - | - | 启动前需先在本机安装 Node.js |
+| `004` | M4: Proactive Recall Engine 与 5 种反馈动作闭环 | `Done` | Agent B → A | 2 / 3 | `v0.4.0-spec004` | [004-spec](./specs/004-proactive-recall.md) / [004-handoff](./handoffs/004-handoff.md)；151/151 tests；真实模型 `recall` 8/8 三指标全 `1.0000` |
+| `005` | M5: Next.js Web 主应用 + Chrome 端侧捕获插件 | `Next` | Agent A → B (`spec/005-web-and-extension`) | - | - | 启动前需确认本机已安装 Node.js (≥20) |
 
 ---
 
-## 4. 最新 Eval 基线结论（M3 / `v0.3.0-spec003`）
+## 4. 最新 Eval 基线结论（M4 / `v0.4.0-spec004`）
 
 - **数据集版本指纹**：`dataset_sha256 = b303faa421fdf7a00915d1a797b404ec0b548c6be245af5f9bb721763840de1a`
-  - 包含：30 条记忆样本（26 retention + 4 boundary/adversarial）、20 条检索查询（17 正样本 + 3 负样本）、8 个主动召回场景、1 份自包含 Rubric。
+  - 包含：30 条记忆样本（26 retention + 4 boundary/adversarial）、20 条检索查询（17 正样本 + 3 负样本）、8 个主动召回场景（4 retention + 4 boundary）、1 份自包含 Rubric。
 - **离线 Fake Provider 基线（`FakeLLMProvider` + `fake-v1`）**：
-  - 全量测试：**123 / 123 passed**（`EMBEDDING_DIM=1536` 与 `EMBEDDING_DIM=8` 两组均绿灯，`ruff` 全绿，隔离临时 Schema 残留 `0`）。
-  - `understand`（30 条）：4 项一票否决硬护栏全为 **`1.0000`**，`concept_coverage = 0.6483`（`retention = 0.6115`，`boundary = 0.8875`），P50 `10.83ms` / P95 `20.32ms`。
-  - `search`（20 条）：`status = completed`，17 正例 `Recall@5 = 0.9706`、`MRR@5 = 0.9706`，3 负例 `negative_rejection_rate = 1.0000`，P50 `6.91ms` / P95 `9.13ms`。
-  - `recall`（8 场景）：`not_implemented`（待 M4 接入）。
-- **首次真实模型基线（SiliconFlow：`deepseek-ai/DeepSeek-V3` + `BAAI/bge-m3` 1024 维）**：
-  - `search`（20 条，`run_id = 6d5a5c1a-118c-446a-838a-67a0a53cddbb`）：
-    - 17 条正例：**`Recall@5 = 1.0000`、`MRR@5 = 1.0000`**（全类型 100% 首位命中，远超 V1 `>= 0.85` 达标线），P50 `553ms` / P95 `692ms`；
-    - 负样本阈值校准：`BAAI/bge-m3` 正例最低余弦分 `0.5297`、负例最高余弦分 `0.4635`（间隔 `0.066`）；在本地 `.env` 配置 **`SEARCH_MIN_DENSE_SIMILARITY=0.50`** 后，实测 3 条负例（`q-018`/`q-019`/`q-020`）全部返回 `[]`（`NegRej = 1.0000`）且正例命中不受损。
-  - `understand`（30 条）：意图保真 `1.0000`、原始证据不可变 `1.0000`、抗注入 `1.0000`（`mem-027` 完全通过）、`schema_valid_rate = 0.9667`（29/30，仅 `mem-008` 遭遇单次 `30.027s` HTTP 超时，且在 `search` 带重试建库中成功通过）；`concept_coverage = 0.6267`（`boundary = 0.8000`），P50 `8.60s` / P95 `13.09s`。
-  - Memory Graph `link` 实测（`mem-001/002/004` + 无关 `mem-026`）：同簇准确建立 `same_project (0.80)` / `related_topic (0.60)` 双向一致边，无关 `mem-026` 关联边为 `[]`（零误连、零幻觉 ID）。
+  - 全量测试：**151 / 151 passed**（`EMBEDDING_DIM=1536` 与 `EMBEDDING_DIM=8` 两组均绿灯，`ruff` 47 文件全绿，隔离临时 Schema 残留 `0`）。
+  - `understand`（30 条）：4 项一票否决硬护栏全为 **`1.0000`**，`concept_coverage = 0.6483`（`retention = 0.6115`，`boundary = 0.8875`），P50 `10.98ms` / P95 `13.77ms`。
+  - `search`（20 条）：`status = completed`，17 正例 `Recall@5 = 0.9706`、`MRR@5 = 0.9706`，3 负例 `negative_rejection_rate = 1.0000`，P50 `5.91ms` / P95 `9.66ms`。
+  - `recall`（8 场景）：`status = completed`，**`evidence_grounding_rate = 1.0000`、`forbidden_exclusion_rate = 1.0000`、`top3_hit_rate = 1.0000`**，P50 `6.22ms` / P95 `9.58ms`。
+- **真实模型基线（SiliconFlow：`deepseek-ai/DeepSeek-V3` + `BAAI/bge-m3` 1024 维）**：
+  - `recall`（8 场景，`run_id = 7705246b-06aa-4a79-b1aa-b27b85c8cbae`）：**8/8 PASS**，**`evidence_grounding_rate = 1.0000`、`forbidden_exclusion_rate = 1.0000`、`top3_hit_rate = 1.0000`**（远超 V1 `>= 0.75`），P50 `7.54s` / P95 `10.11s`（`rec-008` 空集 `2.49ms` 零 LLM 调用）。
+  - `search`（20 条，M3 实测 + `SEARCH_MIN_DENSE_SIMILARITY=0.50` 校准）：17 正例 **`Recall@5 = 1.0000`、`MRR@5 = 1.0000`**（P50 `553ms` / P95 `692ms`），3 负例 `NegRej = 1.0000`。
+  - `understand`（30 条，M3 实测；M4 已补 `LLM_TIMEOUT_SECONDS=60.0` + 瞬时超时重试）：意图保真 / 原始证据不可变 / 抗注入全 `1.0000`。
+  - Memory Graph `link` 实测（`mem-001/002/004` + 无关 `mem-026`）：同簇准确建立双向一致边，无关记忆 `[]` 零误连。
 
 ---
 
 ## 5. 下一步待办事项（Next Actions）
 
-1. **Agent B 在 `spec/004-proactive-recall` 实现 Spec 004**（详见 [docs/specs/004-proactive-recall.md](./specs/004-proactive-recall.md)），完成后提交 `docs/handoffs/004-handoff.md`。
-2. **Agent A 验收 M4（Deep 3 视角审查 + 真实模型全三套件基线）**：
-   - 复验全量测试、`evals --suite all --provider fake`（三套件全部 `completed`）；
-   - 使用本地 `.env` 跑完整真实模型 `understand` + `search` + `recall` 基线，验收通过后合入 `main` 并打里程碑标签 **`v0.4.0-spec004`**。
-3. **M5 前置环境**：进入 M5 前提醒用户安装 Node.js / `npx`（顺便可运行 `npx skills add obra/superpowers -g -y`）。
+1. **M5 前置环境确认**：确认本机安装 Node.js（≥20 LTS）与 `npm`/`npx`（顺便可运行 `npx skills add obra/superpowers -g -y`）。
+2. **编写并下发 Spec 005（`docs/specs/005-web-and-extension.md`）**，覆盖：
+   - 后端轻量适配：FastAPI CORS 最小白名单配置（允许本地 Next.js 与 Chrome Extension 联调）；
+   - Next.js Web 主应用（`web/`）：Today Resurface（3 张主动重现卡片 + 推荐理由 + 证据记忆 + 5 种反馈按钮）+ Knowledge Inbox + Hybrid Search（含 `user_intent` 与命中片段展示）+ Memory Detail & Related Graph + 快捷录入；
+   - 轻量 Chrome Manifest V3 端侧捕获插件（`extension/`）：端侧 DOM 正文/选区抽取 + 可选 `user_intent` 输入框 + `POST /api/v1/captures`（遵守 `activeTab` 最小权限与 URL 安全校验）。
+3. **端到端联调验收**：浏览器一键收藏 → 后台异步理解与建图 → Web 首页主动重现、消化、搜索与反馈闭环完整跑通，合并 `main` 打 **`v0.5.0-spec005`** 标签完成 V1 MVP！
 
 ---
 
 ## 6. 给下一位 Agent A 的隐性风险、未决问题与遗留清单（重要备注）
 
-### 6.1 M3 真实联调沉淀的 2 项非阻塞改进（建议在 M4 顺手收口）
-1. **`understand.py` 单次超时无重试 & 固定 30s 超时**：`backend/app/evals/understand.py` 目前每条样本仅调一次 `process_next_job`（无 `evals/search.py` 的 `queued` 重试循环），且 `llm/__init__.py` 写死 `timeout=30.0`；实测 SiliconFlow 上 `mem-008` 撞 30.027s 超时导致假失败。建议在 Spec 004 顺手新增可配 `settings.llm_timeout_seconds`（默认 `60.0`）并让 `understand.py` 复用 `search.py` 的有界重试等待。
-2. **不同 Embedding 模型的余弦基线差异**：`SEARCH_MIN_DENSE_SIMILARITY` 默认 `0.30` 适合 Fake / 通用模型；`BAAI/bge-m3` 基线余弦偏高，推荐在 `.env` 配 `SEARCH_MIN_DENSE_SIMILARITY=0.50`（已在用户本地 `.env` 配好，未来若在 `.env.example` 加注释说明更好）。
+### 6.1 M5 前端与插件开发注意点（来自 M4 Deep 审查）
+1. **`FeedbackRequest` 显式 `null` 约束**：`POST /api/v1/memories/{id}/feedback` 对 `snooze_days` / `snooze_until` 使用 `model_fields_set` 严格校验——前端构造 JSON 请求体时，**未使用的字段必须省略（不要传 `snooze_days: null` 或 `snooze_until: null`）**，避免触发 `422`。
+2. **V1.5 性能演进备忘**：`ranking.py` 目前对候选与近期锚点做小规模全量 chunk 自连接（个人知识库数百条级约 ~6ms 极快）；若未来单用户收藏超过 2,000+ 条，可在 V1.5 改为按近期锚点截断 Top-20 并走 HNSW KNN 召回。
 
 ### 6.2 已清零的历史遗留
-- Spec 001 留下的 4 项架构备忘（中文 `pg_trgm`、HNSW 2000 维治理、`ix_jobs_due` 首列 `job_type`、启动期 `verify_embedding_dim`）与 Spec 002 留下的 3 项 Minor（`conn.invalidated`、`samefile` 祖先+自身守卫、逐行 JSONL 读取）已全部在 Spec 003 收口清零。
+- M1 4 项架构备忘、M2 3 项 Minor、M3 真实联调沉淀的 2 项改进（`LLM_TIMEOUT_SECONDS=60.0` 可配、`evals/understand.py` 瞬时超时有界重试）均已全部收口清零。
 
 ### 6.3 协作与运行环境备忘
 - **开发交付工作流**：每次给 Agent B 派发 Spec 或打回修复，都要在对话中附带一段**完整可复制的提示词**，强调从最新 `main` 切出 `spec/NNN-<name>` 分支、严禁直推 `main`、严禁修改受保护文档和 `evals/`。
-- **本机环境**：Python 3.12 (`backend/.venv`)、Docker (`pgvector/pgvector:pg16`) 与本地 `.env`（SiliconFlow `DeepSeek-V3` + `BAAI/bge-m3` 1024 维 + `SEARCH_MIN_DENSE_SIMILARITY=0.50`）均已实测通过；本机暂未安装 `node`/`npx`（M5 前补齐）。根目录未追踪的 `reusable_ai_product_workflow.md` 为用户自留文件，切勿误删或误提交。
-- **代码审查 Skill**：全局已安装 `code-review-playbook`（`/Users/kaiwen/.gemini/config/skills/code-review-playbook/SKILL.md`），M4 涉及 `backend/app/services/recall/**`（排序与防幻觉理由）属于 `High` 风险，验收继续走 **`Deep`（3 视角并行 + 源码核实去噪）**。
+- **本机环境**：Python 3.12 (`backend/.venv`)、Docker (`pgvector/pgvector:pg16`) 与本地 `.env`（SiliconFlow `DeepSeek-V3` + `BAAI/bge-m3` 1024 维 + `SEARCH_MIN_DENSE_SIMILARITY=0.50`）均已实测通过；进入 M5 前需安装 `node`/`npx`。根目录未追踪的 `reusable_ai_product_workflow.md` 为用户自留文件，切勿误删或误提交。
+- **代码审查 Skill**：全局已安装 `code-review-playbook`（`/Users/kaiwen/.gemini/config/skills/code-review-playbook/SKILL.md`），M5 涉及 `web/src/**`、`extension/src/**`（`Medium` / `Standard`；若触及 CORS/权限边界按 `High` / `Deep` 审查）。
