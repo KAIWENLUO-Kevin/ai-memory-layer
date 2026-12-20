@@ -19,3 +19,10 @@ __pycache__/
 *.db
 *.sqlite*
 *.log
+
+# Web
+node_modules/
+.next/
+*.tsbuildinfo
+web/coverage/
+web/next-env.d.ts

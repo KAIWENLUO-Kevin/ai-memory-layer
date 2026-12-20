@@ -1,0 +1,334 @@
+@import "tailwindcss";
+:root {
+  --bg-page: #faf8f3;
+  --bg-surface: #fffefa;
+  --bg-subtle: #f1eee6;
+  --bg-intent: #fdf4df;
+  --text-primary: #212d29;
+  --text-secondary: #52605a;
+  --text-muted: #716d64;
+  --border-subtle: #e6e1d6;
+  --border-strong: #cdc7ba;
+  --accent: #20584c;
+  --accent-hover: #123f36;
+  --status-success: #277458;
+  --status-warning: #85531d;
+  --status-error: #a3372c;
+  --status-processing: #356689;
+  --mist: #e8f1eb;
+  --small: 0.8125rem;
+  --body: 1rem;
+  --title: clamp(1.8rem, 4vw, 2.4rem);
+  --leading: 1.7;
+  --radius: 16px;
+  --shadow: 0 3px 12px #44331708;
+  --speed: 150ms;
+  --ring: 3px solid var(--status-processing);
+}
+@theme inline {
+  --color-paper: var(--bg-page);
+  --color-ink: var(--text-primary);
+  --color-pine: var(--accent);
+  --color-muted: var(--text-muted);
+  --color-rule: var(--border-subtle);
+  --color-error: var(--status-error);
+}
+body {
+  font:
+    var(--body)/var(--leading) -apple-system,
+    BlinkMacSystemFont,
+    "PingFang SC",
+    "Microsoft YaHei",
+    sans-serif;
+  overflow-wrap: anywhere;
+}
+:focus-visible {
+  outline: var(--ring);
+  outline-offset: 3px;
+}
+button,
+.button,
+nav a,
+summary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  cursor: pointer;
+  border-radius: 9px;
+  padding: 0.45rem 0.8rem;
+  font-size: 0.9rem;
+  font-weight: 500;
+  color: var(--text-secondary);
+  transition: background var(--speed);
+}
+button:hover:not(:disabled),
+.button:hover,
+nav a:hover,
+[aria-pressed="true"],
+nav [aria-current] {
+  background: var(--mist);
+  color: var(--accent);
+}
+button:disabled {
+  opacity: 0.52;
+  cursor: default;
+}
+button.primary,
+.primary.button {
+  background: var(--accent);
+  color: white;
+}
+button.primary:hover:not(:disabled),
+.primary.button:hover {
+  background: var(--accent-hover);
+  color: white;
+}
+a {
+  color: var(--accent);
+}
+main a:hover {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+input,
+textarea,
+select {
+  padding: 0.58rem 0.8rem;
+  border: 1px solid var(--border-strong);
+  border-radius: 9px;
+  background: var(--bg-surface);
+  max-width: 100%;
+  min-width: 0;
+}
+input,
+textarea {
+  width: 100%;
+}
+label {
+  font-size: 0.9rem;
+  color: var(--text-secondary);
+  display: block;
+}
+h1,
+h2,
+.brand,
+.heading {
+  font-family: Georgia, "Songti SC", "STSong", serif;
+  font-weight: 600;
+  line-height: 1.32;
+  letter-spacing: -0.02em;
+}
+h1,
+.heading {
+  font-size: var(--title);
+}
+h2 {
+  font-size: 1.45rem;
+}
+h3 {
+  font-size: 1.1rem;
+  font-weight: 600;
+}
+.panel,
+dialog {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow);
+  min-width: 0;
+}
+.panel {
+  padding: clamp(1rem, 3vw, 1.75rem);
+}
+.meta,
+.badge,
+small {
+  font-size: var(--small);
+  color: var(--text-muted);
+}
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  border-radius: 6px;
+  background: var(--bg-subtle);
+  padding: 0.12rem 0.45rem;
+}
+.eyebrow {
+  font-size: 0.72rem;
+  letter-spacing: 0.16em;
+  color: var(--accent);
+  font-weight: 650;
+  text-transform: uppercase;
+}
+dialog {
+  margin: auto;
+  width: min(34rem, 94vw);
+  max-height: 92dvh;
+  padding: 1.5rem;
+  color: var(--text-primary);
+}
+dialog::backdrop {
+  background: #182e2859;
+  backdrop-filter: blur(3px);
+}
+[role="alert"] {
+  color: var(--status-error);
+}
+.rank {
+  font:
+    italic 1.5rem/1.3 Georgia,
+    serif;
+  color: var(--accent);
+}
+.intent,
+.reason,
+.snippet {
+  border-radius: 9px;
+  padding: 0.8rem 1rem;
+  font-size: 0.94rem;
+}
+.intent {
+  background: var(--bg-intent);
+}
+.intent span,
+.reason b,
+.summary b {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: var(--small);
+  font-weight: 600;
+  margin-bottom: 0.3rem;
+}
+.intent span {
+  color: var(--status-warning);
+}
+.reason {
+  background: var(--mist);
+  color: var(--accent);
+}
+.summary {
+  font-size: 0.94rem;
+  color: var(--text-secondary);
+}
+.feedback button {
+  font-size: var(--small);
+  padding: 0.4rem 0.48rem;
+}
+.feedback button:first-child {
+  color: var(--accent);
+  background: var(--mist);
+}
+.row {
+  padding-block: 1.35rem;
+  min-width: 0;
+}
+.row:first-child {
+  padding-top: 0;
+}
+.row:last-child {
+  padding-bottom: 0;
+}
+.row .intent {
+  padding: 0.42rem 0.75rem;
+}
+.row .intent span,
+.row .summary b {
+  display: inline-flex;
+  margin: 0 0.5rem 0 0;
+}
+.row .intent p {
+  display: inline;
+}
+.row .summary {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.snippet {
+  background: var(--bg-subtle);
+}
+mark {
+  background: var(--bg-intent);
+  color: var(--status-warning);
+  font-weight: 600;
+}
+.reading {
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 1.5rem;
+  line-height: 1.85;
+}
+.reading :is(p, h1, h2, h3, pre, ul, ol, blockquote) {
+  margin-block: 1em;
+}
+.reading h1 {
+  font-size: 1.45rem;
+}
+.reading a {
+  text-decoration: underline;
+}
+.reading pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--bg-subtle);
+  padding: 1rem;
+  border-radius: 9px;
+}
+.reading blockquote {
+  border-left: 3px solid var(--border-strong);
+  padding-left: 1em;
+}
+.reading ul,
+.reading ol {
+  list-style: revert;
+  padding-left: 1.5rem;
+}
+.skeleton {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 0.5rem;
+  height: 7rem;
+  background: linear-gradient(
+    100deg,
+    var(--bg-surface),
+    var(--bg-subtle),
+    var(--bg-surface)
+  );
+  border-radius: 9px;
+  color: var(--text-muted);
+}
+@media (min-width: 64rem) {
+  .recalls article:first-child:nth-last-child(3) {
+    grid-column: span 2;
+  }
+  .recalls article:first-child:nth-last-child(3) .reason {
+    padding: 1rem 1.25rem;
+  }
+}
+@media (max-width: 42rem) {
+  header nav {
+    order: 3;
+    width: 100%;
+    margin: auto;
+    justify-content: space-between;
+  }
+  header .badge {
+    font-size: 0.7rem;
+  }
+  header button.primary {
+    padding: 0.45rem;
+  }
+  nav a {
+    padding: 0.45rem 0.55rem;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation: none !important;
+    transition: none !important;
+  }
+}
