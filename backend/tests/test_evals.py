@@ -269,14 +269,16 @@ def test_cli_all(tmp_path, capsys):
     ):
         assert report[field]
     suites = report["suites"]
-    assert suites["search"] == {"status": "not_implemented", "count": 20}
+    assert suites["search"]["status"] == "completed"
+    assert len(suites["search"]["cases"]) == 1
+    assert suites["search"]["corpus_count"] == 30
     assert suites["recall"] == {"status": "not_implemented", "count": 8}
     assert len(suites["understand"]["cases"]) == 1
     assert suites["understand"]["summary"]["guardrails_passed"]
     assert "not_implemented" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("suite", ["search", "recall"])
+@pytest.mark.parametrize("suite", ["recall"])
 def test_cli_pending(suite, capsys):
     assert run.main(["--suite", suite, "--provider", "openai"]) == 0
     assert "not_implemented" in capsys.readouterr().out
@@ -403,3 +405,98 @@ def test_compare_invalid_pairs(tmp_path, change):
     candidate = make_report([0, 1])
     candidate["suites"]["understand"]["cases"][1].update(change)
     assert paired_cli(tmp_path, make_report([0, 1]), candidate) == 2
+
+
+def test_search_cli(tmp_path, capsys):
+    before = eval_schemas()
+    path = tmp_path / "result.json"
+    assert run.main(["--suite", "search", "--output", str(path)]) == 0
+    out = capsys.readouterr().out
+    assert all(k in out for k in ("Recall@5", "MRR@5", "NegRej"))
+    assert eval_schemas() == before
+    result = json.loads(path.read_text())["suites"]["search"]
+    assert result["status"] == "completed" and result["summary"]["count"] == 20
+    assert result["by_split"]["boundary"]["count"] == 4
+    assert result["by_query_type"]["negative_no_hit"]["count"] == 3
+    for case in result["cases"]:
+        expected = case["expected_memory_ids"]
+        ids = case["returned_memory_ids"]
+        assert len(ids) <= 5 and case["latency_ms"] > 0
+        if expected:
+            assert case["recall_at_5"] == metrics.recall_at_k(expected, ids)
+            assert case["mrr_at_5"] == metrics.mrr_at_k(expected, ids)
+        else:
+            assert case["negative_rejection_rate"] == metrics.negative_rejection_rate(ids)
+
+
+def test_compare_search(tmp_path, capsys):
+    import copy
+
+    cases = [
+        {
+            "query_id": "x",
+            "latency_ms": 2,
+            "recall_at_5": 0.5,
+            "mrr_at_5": 1.0,
+            "negative_rejection_rate": None,
+        },
+        {
+            "query_id": "y",
+            "latency_ms": 1,
+            "recall_at_5": None,
+            "mrr_at_5": None,
+            "negative_rejection_rate": 1.0,
+        },
+    ]
+    base = {"dataset_sha256": "a" * 64, "suites": {"search": {"cases": cases}}}
+    new = copy.deepcopy(base)
+    rows = new["suites"]["search"]["cases"]
+    rows[0]["recall_at_5"] = 1.0
+    rows[1]["negative_rejection_rate"] = 0.0
+    rows.reverse()
+
+    def check():
+        return paired_cli(tmp_path, base, new, "--suite", "search")
+
+    assert check() == 0
+    diff = json.loads(capsys.readouterr().out)
+    assert diff["improved_queries"] == ["x"] and diff["regressed_queries"] == ["y"]
+    assert diff["metrics"]["recall_at_5"]["ci95"] == [0.5, 0.5]
+    assert diff["metrics"]["negative_rejection_rate"]["mean_delta"] == -1
+    assert diff["latency_ms_p95_delta"] == 0
+    rows[0]["query_id"] = "x"
+    assert check() == 2
+    rows[0]["query_id"] = "z"
+    assert check() == 2
+    rows[0]["query_id"] = "y"
+    new["dataset_sha256"] = "b" * 64
+    assert check() == 2
+
+
+def test_unicode_lines(corpus):
+    path = corpus / "golden/search_queries.jsonl"
+    lines = path.read_text().splitlines()
+    row = json.loads(lines[0])
+    row["notes"] = "a\u2028b\u2029c"
+    lines[0] = json.dumps(row, ensure_ascii=False)
+    path.write_text("\r\n".join(lines))
+    assert load_dataset(corpus).queries[0].notes == row["notes"]
+
+
+def test_samefile_guard(tmp_path, monkeypatch):
+    import os
+
+    alias = tmp_path / "Evals"
+    alias.mkdir()
+    monkeypatch.setattr(os.path, "samefile", lambda a, b: a == alias and b == ROOT)
+    with pytest.raises(SystemExit):
+        run.main(["--suite", "recall", "--output", str(alias / "report.json")])
+    assert not list(alias.iterdir())
+
+
+def test_invalidated_cleanup():
+    from app.evals.isolation import isolated_schema
+
+    with pytest.raises(RuntimeError, match="original"), isolated_schema() as conn:
+        conn.invalidate()
+        raise RuntimeError("original")

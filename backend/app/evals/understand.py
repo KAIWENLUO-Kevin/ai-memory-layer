@@ -1,16 +1,12 @@
-from pathlib import Path
 from statistics import fmean, quantiles
 from time import perf_counter
-from uuid import UUID, uuid4
+from uuid import UUID
 
-from alembic.config import Config
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
-from sqlalchemy.schema import CreateSchema, DropSchema
 
-from alembic import command
 from app.core.config import settings
-from app.core.db import engine
+from app.evals.isolation import isolated_schema
 from app.evals.loader import GUARDRAILS, MemoryCase
 from app.models import MemoryChunk, MemoryItem, RawCapture
 from app.services.capture import capture
@@ -122,25 +118,14 @@ def summarize(rows: list[dict]) -> dict:
 def evaluate(cases: list[MemoryCase], llm: LLMProvider, embedder: EmbeddingProvider) -> dict:
     if not cases:
         raise ValueError("understand requires at least one case")
-    schema = f"eval_{uuid4().hex}"
     rows = []
-    # Never commit the outer transaction, even if Alembic creates the vector extension.
-    with engine.connect() as conn:
-        conn.execute(CreateSchema(schema))
-        conn.exec_driver_sql(f"SET LOCAL search_path TO {schema}, public")
-        config = Config(Path(__file__).resolve().parents[2] / "alembic.ini")
-        config.attributes.update(connection=conn, schema=schema)
-        try:
-            with conn.begin_nested():
-                command.upgrade(config, "head")
-            for case in cases:
-                # M1 commits multiple times. Roll back the entire case, including queued retries.
-                with conn.begin_nested() as scope:
-                    with Session(conn, join_transaction_mode="create_savepoint") as session:
-                        rows.append(_evaluate_case(session, case, llm, embedder))
-                    scope.rollback()
-        finally:
-            conn.execute(DropSchema(schema, cascade=True))
+    with isolated_schema() as conn:
+        for case in cases:
+            # M1 commits multiple times. Roll back the entire case, including queued retries.
+            with conn.begin_nested() as scope:
+                with Session(conn, join_transaction_mode="create_savepoint") as session:
+                    rows.append(_evaluate_case(session, case, llm, embedder))
+                scope.rollback()
     return {
         "status": "completed",
         "cases": rows,
