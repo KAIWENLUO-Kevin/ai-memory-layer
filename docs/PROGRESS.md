@@ -1,7 +1,7 @@
 # PROGRESS.md — 项目进度与关键决策看板
 
 > **维护者**：Agent A（产品与总负责人）
-> **最后更新**：2026-12-20（Spec 005 Rev 2 已补强并提交至 `main`：纳入 AI 延迟隔离、TanStack Query 状态同步、精确 CORS 安全收紧、MV3 Service Worker 防断流与 P0/P1/P2 分级，待装完 Node.js 后交由 Agent B 在 `spec/005-web-and-extension` 开发）
+> **最后更新**：2026-12-20（Spec 005 Rev 2.1 已完成开发前最终收口并提交至 `main`：补齐 R1–R8 全部 P0/P1 修订，待本机装完 Node.js 后由 Agent B 在 `spec/005-web-and-extension` 正式开发）
 
 ---
 
@@ -35,7 +35,7 @@
 | 2026-12-20 | M3 模型联调与收口策略 | **开发/单测保持 Fake Provider 离线可复现；M3 验收时由人类提供真实 API Key 跑首次真实基线**；一并收口 Spec 002 遗留 3 项 Minor 并扩展 `compare.py --suite search` | [003-hybrid-search-and-graph.md](./specs/003-hybrid-search-and-graph.md) |
 | 2026-12-20 | M4 每日重现缓存与收口策略 | **`GET /api/v1/recall/daily` 同日幂等复用（实时剔除已处理条目）+ `?refresh=true` 强制刷新**；顺手收口 `LLM_TIMEOUT_SECONDS` 可配（默认 60s）与 `evals/understand.py` 瞬时重试；沿用离线开发 + 验收阶段真实模型全三套件联调 | [004-proactive-recall.md](./specs/004-proactive-recall.md) |
 | 2026-12-20 | 真实模型联调基线配置 | **SiliconFlow OpenAI-Compatible（`deepseek-ai/DeepSeek-V3` + `BAAI/bge-m3` 1024 维 + `SEARCH_MIN_DENSE_SIMILARITY=0.50` + `LLM_TIMEOUT_SECONDS=60.0`）** | 仅存本地 `.env`（严禁入库）；M3 `search` 与 M4 `recall` 真实基线均达 `1.0000` |
-| 2026-12-20 | M5 前端、插件、CORS 与测试补强定稿 | **Next.js App Router + TS + Tailwind + CSS Variables Design Tokens + TanStack Query + `lucide-react`；极简沉静阅读风 + 差异化页面密度 + 四类 AI/意图信息隔离 + Today/Inbox 独立异步加载；FastAPI CORS 默认仅放行 `localhost/127.0.0.1:3000`（不放宽任意扩展正则），插件用回环 `host_permissions` + 30 行 MV3 Service Worker 防关窗断流 + 原生 ESM/`// @ts-check`；Vitest + RTL + 人工真实浏览器 E2E 清单（Playwright 自动化延后至可选 `Spec 006`）** | [005-web-and-extension.md](./specs/005-web-and-extension.md) Rev 2；`extension/` 零 `node_modules` 可直接 Load Unpacked |
+| 2026-12-20 | M5 前端、插件、CORS 与测试补强定稿 | **Next.js App Router + TS + Tailwind + CSS Variables Design Tokens + TanStack Query + `lucide-react`；极简沉静阅读风 + 差异化页面密度 + 四类 AI/意图信息隔离 + Today/Inbox 独立异步加载与差异化聚焦刷新 + Search 零开销同步/UTC 跨日键；FastAPI CORS 精确白名单（不放宽任意扩展正则），插件应用层基地址与回环 `host_permissions` 严格对齐 + 敏感 URL 参数清洗 + MV3 Service Worker；Vitest + RTL + 隔离环境人工 E2E（Layer A/B 分层，Playwright 延后至可选 `Spec 006`）** | [005-web-and-extension.md](./specs/005-web-and-extension.md) Rev 2.1；`extension/` 零 `node_modules` 可直接 Load Unpacked |
 
 ---
 
@@ -48,7 +48,7 @@
 | `002` | M2: Eval 基准集可信根、离线评测 Harness 与配对比较器 | `Done` | Agent A + B → A | 1 / 3 | `v0.2.0-spec002` | [002-spec](./specs/002-eval-harness.md) / [002-handoff](./handoffs/002-handoff.md)；84/84 tests |
 | `003` | M3: 混合检索（RRF）与 Memory Graph 自动关联 | `Done` | Agent B → A | 2 / 3 | `v0.3.0-spec003` | [003-spec](./specs/003-hybrid-search-and-graph.md) / [003-handoff](./handoffs/003-handoff.md)；123/123 tests；真实模型 `Recall@5 = 1.0000` |
 | `004` | M4: Proactive Recall Engine 与 5 种反馈动作闭环 | `Done` | Agent B → A | 2 / 3 | `v0.4.0-spec004` | [004-spec](./specs/004-proactive-recall.md) / [004-handoff](./handoffs/004-handoff.md)；151/151 tests；真实模型 `recall` 8/8 三指标全 `1.0000` |
-| `005` | M5: Next.js Web 主应用 + Chrome 端侧捕获插件 | `Ready for Dev` | Agent B (`spec/005-web-and-extension`) → A | 0 / 3 | - | [005-spec](./specs/005-web-and-extension.md)；High 风险（CORS + `extension/manifest.json`） |
+| `005` | M5: Next.js Web 主应用 + Chrome 端侧捕获插件 | `Ready for Dev (Rev 2.1)` | Agent B (`spec/005-web-and-extension`) → A | 0 / 3 | - | [005-spec](./specs/005-web-and-extension.md)；High 风险（CORS + `extension/manifest.json`） |
 
 ---
 
