@@ -1,0 +1,26 @@
+from pathlib import Path
+
+from pydantic import Field, SecretStr
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=Path(__file__).resolve().parents[3] / ".env",
+        extra="ignore",
+        hide_input_in_errors=True,
+    )
+    database_url: SecretStr = SecretStr(
+        "postgresql+psycopg://memory:memory_local@127.0.0.1:55432/memory"
+    )
+    use_fake_providers: bool = True
+    llm_base_url: str = "https://api.openai.com/v1"
+    llm_api_key: SecretStr = SecretStr("")
+    llm_model: str = "gpt-4o-mini"
+    embedding_base_url: str = "https://api.openai.com/v1"
+    embedding_api_key: SecretStr = SecretStr("")
+    embedding_model: str = "text-embedding-3-small"
+    embedding_dim: int = Field(default=1536, ge=1, le=16000)
+
+
+settings = Settings()
