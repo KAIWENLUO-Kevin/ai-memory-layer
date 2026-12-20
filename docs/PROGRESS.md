@@ -1,7 +1,7 @@
 # PROGRESS.md — 项目进度与关键决策看板
 
 > **维护者**：Agent A（产品与总负责人）
-> **最后更新**：2026-12-20（M4 / Spec 004 封版落盘并完成真实模型 `recall` 基线验证，后端核心闭环全部打通，准备启动 M5 / Spec 005）
+> **最后更新**：2026-12-20（Spec 005 已定稿并提交至 `main`，已锁定 M5 前端/CORS/测试选型，待本机装完 Node.js 后交由 Agent B 在 `spec/005-web-and-extension` 分支开发）
 
 ---
 
@@ -14,10 +14,7 @@
   - `M2 / Spec 002`（`evals/` 评测可信根 + `backend/app/evals/` 运行器、指标器与同题配对比较器）→ Tag **`v0.2.0-spec002`**
   - `M3 / Spec 003`（`002` 迁移与 `pg_trgm`/HNSW/图与队列硬约束 + 上下文感知混合检索 RRF + Memory Graph 异步 `link` 管线 + `--suite search` 评测与配对比较 + 首次真实模型基线验证）→ Tag **`v0.3.0-spec003`**
   - `M4 / Spec 004`（`003` 迁移与 `recall_events`/`feedback_actions` 约束索引 + Proactive Recall Engine 多因子打分与防幻觉推荐理由 + 同日幂等缓存 + 5 种反馈动作闭环 + `--suite recall` 评测与配对比较 + 真实模型 `recall` 8/8 全满验证）→ Tag **`v0.4.0-spec004`**
-- **下一步行动者**：下一位 **Agent A** 启动 **Phase 5 / M5（Spec 005：Next.js Web 主应用 + Chrome Manifest V3 端侧捕获插件）**：
-  1. 确认本机已安装 Node.js（≥20 LTS）与 `npm`/`npx`（顺便可装 `obra/superpowers`）；
-  2. 编写 `docs/specs/005-web-and-extension.md`（含 FastAPI CORS 最小白名单配置、Web 首页 Today Resurface + Knowledge Inbox + Hybrid Search + Memory Detail & Graph + 5 种反馈按钮、Chrome MV3 一键端侧 DOM 抓取 + `user_intent` 弹窗）并提交到 `main`；
-  3. 输出可直接复制给 **Agent B** 的启动提示词，让 Agent B 从最新 `main` 切出 **`spec/005-web-and-extension`** 分支开发。
+- **下一步行动者**：**人类（先安装 Node.js ≥20 LTS）→ Agent B（开发工程师）**从最新 `main` 切出独立分支 **`spec/005-web-and-extension`**，严格按 [docs/specs/005-web-and-extension.md](./specs/005-web-and-extension.md) 实现 FastAPI 最小 CORS 白名单 + Next.js Web 主应用 + Chrome Manifest V3 端侧捕获插件，交付 `docs/handoffs/005-handoff.md` 给 Agent A 审查与端到端联调验收。
 
 ---
 
@@ -38,6 +35,7 @@
 | 2026-12-20 | M3 模型联调与收口策略 | **开发/单测保持 Fake Provider 离线可复现；M3 验收时由人类提供真实 API Key 跑首次真实基线**；一并收口 Spec 002 遗留 3 项 Minor 并扩展 `compare.py --suite search` | [003-hybrid-search-and-graph.md](./specs/003-hybrid-search-and-graph.md) |
 | 2026-12-20 | M4 每日重现缓存与收口策略 | **`GET /api/v1/recall/daily` 同日幂等复用（实时剔除已处理条目）+ `?refresh=true` 强制刷新**；顺手收口 `LLM_TIMEOUT_SECONDS` 可配（默认 60s）与 `evals/understand.py` 瞬时重试；沿用离线开发 + 验收阶段真实模型全三套件联调 | [004-proactive-recall.md](./specs/004-proactive-recall.md) |
 | 2026-12-20 | 真实模型联调基线配置 | **SiliconFlow OpenAI-Compatible（`deepseek-ai/DeepSeek-V3` + `BAAI/bge-m3` 1024 维 + `SEARCH_MIN_DENSE_SIMILARITY=0.50` + `LLM_TIMEOUT_SECONDS=60.0`）** | 仅存本地 `.env`（严禁入库）；M3 `search` 与 M4 `recall` 真实基线均达 `1.0000` |
+| 2026-12-20 | M5 前端样式、视觉、CORS 与测试选型 | **Tailwind CSS + 轻量自建语义组件；极简沉静阅读风（浅色暖纸底，意图与 AI 理解分栏）；Next.js (3000) 直连 FastAPI (8000) + 最小白名单 CORS（禁 `*` 与 `credentials=True` 组合）；Vitest + React Testing Library（Web + 插件抽取纯函数单测）+ `next build`** | [005-web-and-extension.md](./specs/005-web-and-extension.md)；`extension/` 保持零 `node_modules` 可直接 Load Unpacked |
 
 ---
 
@@ -50,7 +48,7 @@
 | `002` | M2: Eval 基准集可信根、离线评测 Harness 与配对比较器 | `Done` | Agent A + B → A | 1 / 3 | `v0.2.0-spec002` | [002-spec](./specs/002-eval-harness.md) / [002-handoff](./handoffs/002-handoff.md)；84/84 tests |
 | `003` | M3: 混合检索（RRF）与 Memory Graph 自动关联 | `Done` | Agent B → A | 2 / 3 | `v0.3.0-spec003` | [003-spec](./specs/003-hybrid-search-and-graph.md) / [003-handoff](./handoffs/003-handoff.md)；123/123 tests；真实模型 `Recall@5 = 1.0000` |
 | `004` | M4: Proactive Recall Engine 与 5 种反馈动作闭环 | `Done` | Agent B → A | 2 / 3 | `v0.4.0-spec004` | [004-spec](./specs/004-proactive-recall.md) / [004-handoff](./handoffs/004-handoff.md)；151/151 tests；真实模型 `recall` 8/8 三指标全 `1.0000` |
-| `005` | M5: Next.js Web 主应用 + Chrome 端侧捕获插件 | `Next` | Agent A → B (`spec/005-web-and-extension`) | - | - | 启动前需确认本机已安装 Node.js (≥20) |
+| `005` | M5: Next.js Web 主应用 + Chrome 端侧捕获插件 | `Ready for Dev` | Agent B (`spec/005-web-and-extension`) → A | 0 / 3 | - | [005-spec](./specs/005-web-and-extension.md)；High 风险（CORS + `extension/manifest.json`） |
 
 ---
 
@@ -73,12 +71,9 @@
 
 ## 5. 下一步待办事项（Next Actions）
 
-1. **M5 前置环境确认**：确认本机安装 Node.js（≥20 LTS）与 `npm`/`npx`（顺便可运行 `npx skills add obra/superpowers -g -y`）。
-2. **编写并下发 Spec 005（`docs/specs/005-web-and-extension.md`）**，覆盖：
-   - 后端轻量适配：FastAPI CORS 最小白名单配置（允许本地 Next.js 与 Chrome Extension 联调）；
-   - Next.js Web 主应用（`web/`）：Today Resurface（3 张主动重现卡片 + 推荐理由 + 证据记忆 + 5 种反馈按钮）+ Knowledge Inbox + Hybrid Search（含 `user_intent` 与命中片段展示）+ Memory Detail & Related Graph + 快捷录入；
-   - 轻量 Chrome Manifest V3 端侧捕获插件（`extension/`）：端侧 DOM 正文/选区抽取 + 可选 `user_intent` 输入框 + `POST /api/v1/captures`（遵守 `activeTab` 最小权限与 URL 安全校验）。
-3. **端到端联调验收**：浏览器一键收藏 → 后台异步理解与建图 → Web 首页主动重现、消化、搜索与反馈闭环完整跑通，合并 `main` 打 **`v0.5.0-spec005`** 标签完成 V1 MVP！
+1. **本机 Node.js 安装（人类操作）**：通过 `brew install node@22` 安装 Node.js ≥20 LTS 与 `npm`/`npx`（可选顺手运行 `npx skills add obra/superpowers -g -y`）。
+2. **Agent B 独立分支开发 Spec 005（`spec/005-web-and-extension`）**：按 [docs/specs/005-web-and-extension.md](./specs/005-web-and-extension.md) 完成后端最小白名单 CORS、Next.js Web 主应用、Chrome Manifest V3 插件及全量自动化测试，提交 `docs/handoffs/005-handoff.md`。
+3. **Agent A Deep 审查与端到端联调验收**：按 `code-review-playbook` 走 `High` / `Deep` 三视角审查（重点把关 CORS 白名单、`extension/manifest.json` 权限边界、XSS 防护与 `FeedbackRequest` 契约），在本地跑通浏览器一键收藏 → 后台异步理解与建图 → Web 首页主动重现、消化、搜索与反馈闭环后，合并回 `main` 并打 **`v0.5.0-spec005`** 标签完成 V1 MVP！
 
 ---
 
