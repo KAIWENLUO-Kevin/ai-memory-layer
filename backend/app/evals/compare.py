@@ -1,4 +1,4 @@
-"""Compare two understand reports over an identical set of case IDs."""
+"""Compare paired understand or search reports."""
 
 import argparse
 import json
@@ -6,10 +6,12 @@ import sys
 from pathlib import Path
 from random import Random
 from statistics import fmean, quantiles
+from typing import Annotated
 
 from pydantic import AliasPath, BaseModel, ConfigDict, Field, ValidationError
 
 from app.evals.loader import GUARDRAILS
+from app.evals.search import METRICS
 from app.evals.understand import latency_stats
 
 
@@ -91,16 +93,103 @@ def compare(baseline: Report, candidate: Report, allow_dataset_mismatch: bool = 
     }
 
 
+Rate = Annotated[float, Field(ge=0, le=1)]
+
+
+class QueryCase(BaseModel):
+    model_config = ConfigDict(strict=True, allow_inf_nan=False, hide_input_in_errors=True)
+    query_id: str = Field(pattern=r"\S")
+    latency_ms: float = Field(ge=0)
+    recall_at_5: Rate | None = None
+    mrr_at_5: Rate | None = None
+    negative_rejection_rate: Rate | None = None
+
+
+class SearchReport(BaseModel):
+    model_config = ConfigDict(strict=True, hide_input_in_errors=True)
+    dataset_sha256: str = Field(pattern="^[a-f0-9]{64}$")
+    cases: list[QueryCase] = Field(
+        validation_alias=AliasPath("suites", "search", "cases"), min_length=1
+    )
+
+    def by_id(self):
+        rows = {r.query_id: r for r in self.cases}
+        if len(rows) != len(self.cases):
+            raise ValueError("duplicate query_id in report")
+        for r in self.cases:
+            positive = r.negative_rejection_rate is None
+            if (r.recall_at_5 is not None) != positive or (r.mrr_at_5 is not None) != positive:
+                raise ValueError("invalid metric population")
+        return rows
+
+
+def compare_search(
+    baseline: SearchReport, candidate: SearchReport, allow_dataset_mismatch: bool = False
+) -> dict:
+    mismatch = baseline.dataset_sha256 != candidate.dataset_sha256
+    if mismatch and not allow_dataset_mismatch:
+        raise ValueError("dataset_sha256 mismatch")
+    old, new = baseline.by_id(), candidate.by_id()
+    if old.keys() != new.keys():
+        raise ValueError("query_id sets differ")
+    ids = sorted(old)
+    metrics = {}
+    changes = {i: [] for i in ids}
+    for name in METRICS:
+        pairs = []
+        for i in ids:
+            a, b = getattr(old[i], name), getattr(new[i], name)
+            if (a is None) != (b is None):
+                raise ValueError("query metric populations differ")
+            if a is not None:
+                pairs.append((a, b))
+                changes[i].append(b - a)
+        if not pairs:
+            metrics[name] = None
+            continue
+        deltas = [b - a for a, b in pairs]
+        low, high = _paired_interval(deltas)
+        significant = len(pairs) >= 10 and (low > 0 or high < 0)
+        metrics[name] = {
+            "paired_count": len(pairs),
+            "baseline": fmean(a for a, b in pairs),
+            "candidate": fmean(b for a, b in pairs),
+            "mean_delta": fmean(deltas),
+            "ci95": [low, high],
+            "significance": "配对差异显著（95% Bootstrap）"
+            if significant
+            else "未达统计显著，勿凭小分差切换",
+        }
+    before = latency_stats([old[i].latency_ms for i in ids])
+    after = latency_stats([new[i].latency_ms for i in ids])
+    # Recall first, then MRR as a tiebreaker. Negatives have only one metric.
+    direction = {i: next((d for d in ds if d), 0) for i, ds in changes.items()}
+    return {
+        "verdict": "PAIRED_SEARCH",
+        "dataset_mismatch": mismatch,
+        "paired_count": len(ids),
+        "metrics": metrics,
+        "improved_queries": [i for i, d in direction.items() if d > 0],
+        "regressed_queries": [i for i, d in direction.items() if d < 0],
+        "unchanged_queries": [i for i, d in direction.items() if d == 0],
+        **{f"{k}_delta": after[k] - v for k, v in before.items()},
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--suite", choices=["understand", "search"], default="understand")
     parser.add_argument("baseline", type=Path)
     parser.add_argument("candidate", type=Path)
     parser.add_argument("--allow-dataset-mismatch", action="store_true")
     args = parser.parse_args(argv)
     try:
-        baseline = Report.model_validate_json(args.baseline.read_bytes())
-        candidate = Report.model_validate_json(args.candidate.read_bytes())
-        diff = compare(baseline, candidate, args.allow_dataset_mismatch)
+        model, compare_fn = (
+            (SearchReport, compare_search) if args.suite == "search" else (Report, compare)
+        )
+        baseline = model.model_validate_json(args.baseline.read_bytes())
+        candidate = model.model_validate_json(args.candidate.read_bytes())
+        diff = compare_fn(baseline, candidate, args.allow_dataset_mismatch)
     except (OSError, ValidationError, ValueError) as exc:
         print(f"Cannot compare reports: {exc}", file=sys.stderr)
         return 2

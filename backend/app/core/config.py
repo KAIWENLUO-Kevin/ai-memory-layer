@@ -23,5 +23,13 @@ class Settings(BaseSettings):
     embedding_model: str = "text-embedding-3-small"
     embedding_dim: int = Field(default=1536, ge=1, le=16000)
 
+    search_min_dense_similarity: float = Field(default=0.30, ge=-1, le=1)
+    search_min_sparse_score: float = Field(default=0.15, ge=0, le=1)
+    search_rrf_k: int = Field(default=60, ge=1)
+    link_min_candidate_similarity: float = Field(default=0.35, ge=-1, le=1)
+    link_candidate_k: int = Field(default=8, ge=1)
+    link_min_strength: float = Field(default=0.5, ge=0, le=1)
+    link_max_edges: int = Field(default=5, ge=1)
+
 
 settings = Settings()

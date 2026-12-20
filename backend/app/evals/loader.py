@@ -150,7 +150,8 @@ def load_dataset(root: Path = ROOT) -> Dataset:
 
     def rows(name: str, model: type[T], key: str, count: int) -> list[T]:
         path = root / "golden" / f"{name}.jsonl"
-        lines = path.read_text(encoding="utf-8").splitlines()
+        with path.open(encoding="utf-8") as stream:
+            lines = [line.rstrip("\r\n") for line in stream]
         records = []
         seen = set()
         for n, line in enumerate(lines, 1):

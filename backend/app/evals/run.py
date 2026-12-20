@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 from datetime import UTC, datetime
@@ -10,6 +11,7 @@ from uuid import uuid4
 
 from app.core.config import settings
 from app.evals.loader import GUARDRAILS, ROOT, load_dataset
+from app.evals.search import evaluate as evaluate_search
 from app.evals.understand import evaluate
 from app.services.llm import (
     FakeEmbeddingProvider,
@@ -43,13 +45,15 @@ def run(suite: str, provider: str, limit: int | None) -> dict:
         "embedding_dim": settings.embedding_dim,
         "suites": suites,
     }
-    if suite in ("all", "understand"):
+    if suite in ("all", "understand", "search"):
         llm = FakeLLMProvider() if fake else OpenAICompatibleLLMProvider()
         embedder = FakeEmbeddingProvider() if fake else OpenAICompatibleEmbeddingProvider()
-        suites["understand"] = evaluate(data.memories[:limit], llm, embedder)
-    for name, rows in (("search", data.queries), ("recall", data.scenarios)):
-        if suite in ("all", name):
-            suites[name] = {"status": "not_implemented", "count": len(rows)}
+        if suite in ("all", "understand"):
+            suites["understand"] = evaluate(data.memories[:limit], llm, embedder)
+        if suite in ("all", "search"):
+            suites["search"] = evaluate_search(data.memories, data.queries[:limit], llm, embedder)
+    if suite in ("all", "recall"):
+        suites["recall"] = {"status": "not_implemented", "count": len(data.scenarios)}
     return report
 
 
@@ -60,6 +64,19 @@ def _display(report: dict) -> None:
     print(f"dataset_sha256={report['dataset_sha256']}")
     print(f"{'suite':<14} {'status':<18} count  guardrails  coverage  p50(ms)  p95(ms)")
     for name, result in report["suites"].items():
+        if name == "search":
+            s = result["summary"]
+
+            def metric(key, summary=s):
+                return "N/A" if summary[key] is None else f"{summary[key]:.4f}"
+
+            print(
+                f"{name:<14} {result['status']:<18} {s['count']:>5} "
+                f"Recall@5={metric('recall_at_5')} MRR@5={metric('mrr_at_5')} "
+                f"NegRej={metric('negative_rejection_rate')} "
+                f"p50(ms)={s['latency_ms_p50']:.2f} p95(ms)={s['latency_ms_p95']:.2f}"
+            )
+            continue
         if name != "understand":
             print(f"{name:<14} {result['status']:<18} {result['count']:>5}")
             continue
@@ -80,13 +97,20 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--suite", choices=["all", "understand", "search", "recall"], default="all")
     parser.add_argument("--provider", choices=["fake", "openai"], default="fake")
-    parser.add_argument("--limit", type=int, help="Run the first N understand cases")
+    parser.add_argument(
+        "--limit", type=int, help="Run the first N understand cases or search queries"
+    )
     parser.add_argument("--output", type=Path)
     args = parser.parse_args(argv)
     if args.limit is not None and args.limit < 1:
         parser.error("--limit must be positive")
-    if args.output and args.output.resolve().is_relative_to(ROOT.resolve()):
-        parser.error("cannot write to the evaluation trust root")
+    if args.output:
+        target = args.output.resolve()
+        if target.is_relative_to(ROOT.resolve()) or any(
+            parent.exists() and os.path.samefile(parent, ROOT)
+            for parent in (target, *target.parents)
+        ):
+            parser.error("cannot write to the evaluation trust root")
     try:
         report = run(args.suite, args.provider, args.limit)
         if args.output:

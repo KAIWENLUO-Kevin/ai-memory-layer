@@ -94,5 +94,18 @@ class JobView(BaseModel):
     updated_at: datetime
 
 
+class RelatedMemoryView(BaseModel):
+    memory_id: UUID
+    title: str
+    canonical_url: str | None
+    ai_summary: str | None
+    direction: Literal["outgoing", "incoming"]
+    relation_type: str
+    strength: float
+    reason: str
+    created_at: datetime
+
+
 class MemoryDetail(MemoryView):
+    related_memories: list[RelatedMemoryView]
     ingestion_job: JobView | None

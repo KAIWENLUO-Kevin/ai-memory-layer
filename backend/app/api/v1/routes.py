@@ -1,11 +1,14 @@
+from functools import lru_cache
 from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from pydantic import SecretStr
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.core.db import get_session
 from app.models import MemoryItem
 from app.schemas.capture import (
@@ -15,8 +18,17 @@ from app.schemas.capture import (
     MemoryDetail,
     MemoryView,
     Processing,
+    RelatedMemoryView,
 )
+from app.schemas.search import SearchRequest, SearchResponse
 from app.services.capture import capture, enqueue, latest_job
+from app.services.graph import related_memories
+from app.services.llm import (
+    EmbeddingProvider,
+    FakeEmbeddingProvider,
+    OpenAICompatibleEmbeddingProvider,
+)
+from app.services.search import EmbeddingUnavailable, search
 
 router = APIRouter(prefix="/api/v1")
 DB = Annotated[Session, Depends(get_session)]
@@ -69,6 +81,7 @@ def get_memory(memory_id: UUID, session: DB) -> MemoryDetail:
         raise HTTPException(404, "Memory not found")
     return MemoryDetail(
         **MemoryView.model_validate(memory).model_dump(),
+        related_memories=related_memories(session, [memory_id])[memory_id],
         ingestion_job=latest_job(session, memory_id),
     )
 
@@ -83,3 +96,46 @@ def retry(memory_id: UUID, session: DB) -> dict[str, UUID]:
             raise HTTPException(409, "Only failed memories can be retried")
         job = enqueue(session, memory)
         return {"memory_id": memory_id, "job_id": job.id}
+
+
+@router.get("/memories/{memory_id}/edges")
+def get_edges(memory_id: UUID, session: DB) -> list[RelatedMemoryView]:
+    if session.get(MemoryItem, memory_id) is None:
+        raise HTTPException(404, "Memory not found")
+    return related_memories(session, [memory_id])[memory_id]
+
+
+@lru_cache(maxsize=1)
+def _real_embedder(
+    base_url: str, key: SecretStr, model: str, dim: int
+) -> OpenAICompatibleEmbeddingProvider:
+    # The provider reads endpoint, key and model from settings. Invalidate on rotation.
+    return OpenAICompatibleEmbeddingProvider(dim=dim)
+
+
+def get_embedding_provider() -> EmbeddingProvider:
+    try:
+        return (
+            FakeEmbeddingProvider()
+            if settings.use_fake_providers
+            else _real_embedder(
+                settings.embedding_base_url,
+                settings.embedding_api_key,
+                settings.embedding_model,
+                settings.embedding_dim,
+            )
+        )
+    except Exception:  # noqa: BLE001 - redact third-party provider failures
+        raise HTTPException(503, "Embedding unavailable") from None
+
+
+@router.post("/search")
+def search_memories(
+    data: SearchRequest,
+    session: DB,
+    provider: Annotated[EmbeddingProvider, Depends(get_embedding_provider)],
+) -> SearchResponse:
+    try:
+        return search(session, data, provider)
+    except EmbeddingUnavailable:
+        raise HTTPException(503, "Embedding unavailable") from None

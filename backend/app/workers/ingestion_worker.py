@@ -4,12 +4,14 @@ import time
 from datetime import timedelta
 
 from sqlalchemy import and_, delete, func, or_, select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.core.db import SessionLocal
+from app.core.db import SessionLocal, verify_embedding_dim
 from app.models import IngestionJob, MemoryChunk, MemoryItem, RawCapture
+from app.services.graph import link_inputs, propose_links, write_edges
 from app.services.llm import (
     EmbeddingProvider,
     EmbeddingResult,
@@ -64,7 +66,11 @@ def write_chunks(
 
 
 def process_next_job(
-    session: Session, llm_provider: LLMProvider, embedding_provider: EmbeddingProvider
+    session: Session,
+    llm_provider: LLMProvider,
+    embedding_provider: EmbeddingProvider,
+    *,
+    job_type: str | None = None,
 ) -> bool:
     """Consume at most one job and commit the dedicated worker session."""
     # Claim and copy the inputs before commit expires the ORM instances.
@@ -72,7 +78,8 @@ def process_next_job(
     job = session.scalar(
         select(IngestionJob)
         .where(
-            IngestionJob.job_type == "understand",
+            IngestionJob.job_type.in_(("understand", "link")),
+            IngestionJob.job_type == job_type if job_type is not None else True,
             or_(
                 and_(IngestionJob.status == "queued", IngestionJob.run_after <= now),
                 and_(
@@ -80,7 +87,12 @@ def process_next_job(
                 ),
             ),
         )
-        .order_by(IngestionJob.run_after, IngestionJob.created_at, IngestionJob.id)
+        .order_by(
+            (IngestionJob.job_type == "understand").desc(),
+            IngestionJob.run_after,
+            IngestionJob.created_at,
+            IngestionJob.id,
+        )
         .with_for_update(skip_locked=True)
         .execution_options(populate_existing=True)
         .limit(1)
@@ -88,20 +100,26 @@ def process_next_job(
     if job is None:
         session.commit()
         return False
-    memory = session.get_one(MemoryItem, job.memory_id, populate_existing=True)
+    linking = job.job_type == "link"
+    if not linking:
+        memory = session.get_one(MemoryItem, job.memory_id, populate_existing=True)
     if job.status == "running":
         job.attempts += 1
         if job.attempts >= job.max_attempts:
             job.last_error = "worker: lease expired"
-            job.status = memory.processing_status = "failed"
+            job.status = "failed"
+            if not linking:
+                memory.processing_status = "failed"
             session.commit()
             return True
 
-    raw_content = session.get_one(RawCapture, memory.raw_capture_id).raw_content
-    title, intent = memory.title, memory.user_intent
+    memory_id = job.memory_id
+    if not linking:
+        raw_content = session.get_one(RawCapture, memory.raw_capture_id).raw_content
+        title, intent = memory.title, memory.user_intent
+        memory.processing_status = "processing"
     job.status = "running"
     job.updated_at = func.clock_timestamp()
-    memory.processing_status = "processing"
     session.flush()
     job_id, claimed_at = job.id, job.updated_at
     session.commit()
@@ -110,16 +128,25 @@ def process_next_job(
     stage = "cleaning"
     failure = None
     try:
-        cleaned = clean_text(raw_content)
-        stage = "understanding"
-        result = llm_provider.understand_memory(
-            title, cleaned[: settings.llm_max_content_chars], intent
-        )
-        stage = "embedding"
-        texts = split_chunks(cleaned)
-        embeddings = embedding_provider.embed_texts(texts)
-        if embeddings.dim != settings.embedding_dim or len(embeddings.vectors) != len(texts):
-            raise ValueError("Invalid embedding dimensions or count")
+        if linking:
+            stage = "linking"
+            with session.begin():
+                source, candidates = link_inputs(session, memory_id)
+            edges = propose_links(llm_provider, source, candidates)
+        else:
+            cleaned = clean_text(raw_content)
+            stage = "understanding"
+            result = llm_provider.understand_memory(
+                title, cleaned[: settings.llm_max_content_chars], intent
+            )
+            stage = "embedding"
+            texts = split_chunks(cleaned)
+            prefix = "\n".join(
+                filter(None, [title[:512], (intent or "")[:1000], " ".join(result.tags)[:300]])
+            )
+            embeddings = embedding_provider.embed_texts([f"{prefix}\n{text}" for text in texts])
+            if embeddings.dim != settings.embedding_dim or len(embeddings.vectors) != len(texts):
+                raise ValueError("Invalid embedding dimensions or count")
     except Exception as error:  # noqa: BLE001 - provider errors must enter bounded retry
         # Third-party exceptions can include private text and credentials.
         category = "invalid output" if isinstance(error, ValueError) else "operation"
@@ -139,35 +166,50 @@ def process_next_job(
         )
         if job is None:
             return True
-        memory = session.get_one(MemoryItem, job.memory_id, populate_existing=True)
+        if not linking:
+            memory = session.get_one(MemoryItem, job.memory_id, populate_existing=True)
         if failure is None:
             try:
                 with session.begin_nested():
-                    memory.cleaned_markdown = cleaned
-                    memory.ai_summary = result.summary
-                    memory.ai_key_points = result.key_points
-                    memory.ai_inferred_use_case = result.inferred_use_case
-                    memory.tags = result.tags
-                    write_chunks(session, memory, texts, embeddings)
+                    if linking:
+                        write_edges(session, memory_id, edges)
+                    else:
+                        memory.cleaned_markdown = cleaned
+                        memory.ai_summary = result.summary
+                        memory.ai_key_points = result.key_points
+                        memory.ai_inferred_use_case = result.inferred_use_case
+                        memory.tags = result.tags
+                        write_chunks(session, memory, texts, embeddings)
+                        session.execute(
+                            insert(IngestionJob)
+                            .values(memory_id=memory_id, job_type="link")
+                            .on_conflict_do_nothing()
+                        )
             except SQLAlchemyError:
                 failure = "storage: database failed"
 
         job.last_error = failure
         if failure is None:
             job.status = "succeeded"
-            memory.processing_status = "ready"
+            if not linking:
+                memory.processing_status = "ready"
         else:
             job.attempts += 1
             if job.attempts < job.max_attempts:
                 job.status = "queued"
-                memory.processing_status = "pending"
+                if not linking:
+                    memory.processing_status = "pending"
                 job.run_after = func.clock_timestamp() + timedelta(seconds=2 ** (job.attempts - 1))
             else:
-                job.status = memory.processing_status = "failed"
+                job.status = "failed"
+                if not linking:
+                    memory.processing_status = "failed"
     return True
 
 
 def main() -> None:
+    with SessionLocal() as session:
+        verify_embedding_dim(session)
     llm = FakeLLMProvider() if settings.use_fake_providers else OpenAICompatibleLLMProvider()
     embedder = (
         FakeEmbeddingProvider()

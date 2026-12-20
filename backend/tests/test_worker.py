@@ -39,7 +39,7 @@ def test_preservation_and_idempotence(captured, session, client):
     assert before.content_hash == sha256(BODY.encode()).hexdigest()
     assert before.metadata == {"selection": "example"}
     assert process_next_job(session, LLM, EMBED)
-    assert not process_next_job(session, LLM, EMBED)
+    assert not process_next_job(session, LLM, EMBED, job_type="understand")
     detail = client.get(f"/api/v1/memories/{captured}").json()
     assert detail["processing_status"] == "ready"
     assert detail["ingestion_job"]["status"] == "succeeded"
@@ -57,7 +57,9 @@ def test_preservation_and_idempotence(captured, session, client):
         assert chunk.embedding_dim == len(chunk.embedding) == settings.embedding_dim
         assert chunk.embedding_model == EMBED.embed_texts([chunk.chunk_text]).model_name
         assert chunk.tsv
-    session.scalar(select(IngestionJob)).status = "queued"
+    session.scalar(
+        select(IngestionJob).where(IngestionJob.job_type == "understand")
+    ).status = "queued"
     session.commit()
     assert process_next_job(session, LLM, EMBED)
     assert [c.chunk_text for c in session.scalars(query)] == texts
@@ -118,7 +120,7 @@ def test_failed_chunk_insert_restores_old_chunks(captured, session):
     assert old_ids
     # This constraint is local to the disposable test schema. Only new writes fail.
     session.execute(text("ALTER TABLE memory_chunks ADD CHECK (chunk_index < 0) NOT VALID"))
-    job = session.scalar(select(IngestionJob))
+    job = session.scalar(select(IngestionJob).where(IngestionJob.job_type == "understand"))
     job.status = "queued"
     session.commit()
     assert process_next_job(session, LLM, EMBED)
@@ -151,7 +153,9 @@ def test_model_calls_leave_rows_unlocked(captured, session, client, test_engine,
 
     # Reprocess with existing chunks so both tables have rows to lock.
     assert process_next_job(session, LLM, EMBED)
-    session.scalar(select(IngestionJob)).status = "queued"
+    session.scalar(
+        select(IngestionJob).where(IngestionJob.job_type == "understand")
+    ).status = "queued"
     session.commit()
     observations = []
 
@@ -231,7 +235,7 @@ def test_expired_lease_at_limit_skips_models_and_allows_retry(captured, session,
     from datetime import timedelta
     from unittest.mock import Mock
 
-    job = session.scalar(select(IngestionJob))
+    job = session.scalar(select(IngestionJob).where(IngestionJob.job_type == "understand"))
     job.status = "running"
     job.attempts, job.max_attempts = 1, 2
     job.updated_at = func.clock_timestamp() - timedelta(minutes=6)
