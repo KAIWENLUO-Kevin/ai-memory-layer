@@ -15,6 +15,7 @@ from sqlalchemy import (
     UniqueConstraint,
     Uuid,
     func,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
@@ -49,6 +50,24 @@ class RawCapture(Base):
 class MemoryItem(Base):
     __tablename__ = "memory_items"
     __table_args__ = (
+        Index(
+            "ix_memory_items_summary_trgm",
+            "ai_summary",
+            postgresql_using="gin",
+            postgresql_ops={"ai_summary": "gin_trgm_ops"},
+        ),
+        Index(
+            "ix_memory_items_intent_trgm",
+            "user_intent",
+            postgresql_using="gin",
+            postgresql_ops={"user_intent": "gin_trgm_ops"},
+        ),
+        Index(
+            "ix_memory_items_title_trgm",
+            "title",
+            postgresql_using="gin",
+            postgresql_ops={"title": "gin_trgm_ops"},
+        ),
         CheckConstraint("processing_status IN ('pending','processing','ready','failed')"),
         CheckConstraint("consumption_status IN ('inbox','snoozed','done','archived')"),
     )
@@ -75,6 +94,12 @@ class MemoryItem(Base):
 class MemoryChunk(Base):
     __tablename__ = "memory_chunks"
     __table_args__ = (
+        Index(
+            "ix_memory_chunks_chunk_text_trgm",
+            "chunk_text",
+            postgresql_using="gin",
+            postgresql_ops={"chunk_text": "gin_trgm_ops"},
+        ),
         UniqueConstraint("memory_id", "chunk_index"),
         Index("ix_memory_chunks_tsv", "tsv", postgresql_using="gin"),
         CheckConstraint("embedding_dim = vector_dims(embedding)"),
@@ -90,17 +115,44 @@ class MemoryChunk(Base):
     tsv: Mapped[str] = mapped_column(TSVECTOR)
 
 
+if settings.embedding_dim <= 2000:
+    Index(
+        "ix_memory_chunks_embedding_hnsw",
+        MemoryChunk.embedding,
+        postgresql_using="hnsw",
+        postgresql_ops={"embedding": "vector_cosine_ops"},
+    )
+
+
 class MemoryEdge(Base):
     __tablename__ = "memory_edges"
-    __table_args__ = (CheckConstraint("strength BETWEEN 0 AND 1"),)
+    __table_args__ = (
+        CheckConstraint("strength BETWEEN 0 AND 1"),
+        CheckConstraint("source_memory_id <> target_memory_id", name="ck_edge_distinct"),
+        CheckConstraint(
+            "relation_type IN ('related_topic','same_project','follow_up','contradicts')",
+            name="ck_edge_relation",
+        ),
+    )
 
     id: Mapped[PrimaryKey]
-    source_memory_id: Mapped[UUID] = mapped_column(ForeignKey("memory_items.id"), index=True)
-    target_memory_id: Mapped[UUID] = mapped_column(ForeignKey("memory_items.id"), index=True)
+    source_memory_id: Mapped[UUID] = mapped_column(
+        ForeignKey("memory_items.id", ondelete="CASCADE"), index=True
+    )
+    target_memory_id: Mapped[UUID] = mapped_column(
+        ForeignKey("memory_items.id", ondelete="CASCADE"), index=True
+    )
     relation_type: Mapped[str] = mapped_column(String(32))
     strength: Mapped[float] = mapped_column(Double)
     reason: Mapped[str]
     created_at: Mapped[Created]
+
+
+EDGE_PAIR = (
+    func.least(MemoryEdge.source_memory_id, MemoryEdge.target_memory_id),
+    func.greatest(MemoryEdge.source_memory_id, MemoryEdge.target_memory_id),
+)
+Index("uq_memory_edges_pair", *EDGE_PAIR, unique=True)
 
 
 class RecallEvent(Base):
@@ -129,7 +181,15 @@ class FeedbackAction(Base):
 class IngestionJob(Base):
     __tablename__ = "ingestion_jobs"
     __table_args__ = (
-        Index("ix_jobs_due", "status", "run_after", "created_at"),
+        CheckConstraint("job_type IN ('understand','embed','link')", name="ck_job_type"),
+        Index(
+            "uq_jobs_active_per_memory_type",
+            "memory_id",
+            "job_type",
+            unique=True,
+            postgresql_where=text("status IN ('queued','running')"),
+        ),
+        Index("ix_jobs_due", "job_type", "status", "run_after", "created_at"),
         Index("ix_jobs_memory", "memory_id", "created_at"),
         CheckConstraint("status IN ('queued','running','succeeded','failed')"),
     )
