@@ -5,7 +5,7 @@ import pytest
 from sqlalchemy import text, update
 
 from app.core.db import engine
-from app.evals import metrics, understand
+from app.evals import metrics, run, understand
 from app.evals.loader import GUARDRAILS, ROOT, load_dataset
 from app.models import MemoryChunk, MemoryItem, RawCapture
 from app.services.llm import FakeEmbeddingProvider, FakeLLMProvider
@@ -248,3 +248,70 @@ def test_recall_metrics():
     assert metrics.top3_hit_rate([], []) == 1
     assert metrics.top3_hit_rate([], ["x"]) == 0
     assert metrics.top3_hit_rate(["x"], []) == 0
+
+
+def test_cli_all(tmp_path, capsys):
+    output = tmp_path / "report.json"
+    assert (
+        run.main(["--suite", "all", "--provider", "fake", "--output", str(output), "--limit", "1"])
+        == 0
+    )
+    report = json.loads(output.read_text())
+    assert report["provider_mode"] == "fake"
+    assert report["dataset_sha256"] == load_dataset().dataset_sha256
+    for field in (
+        "run_id",
+        "timestamp_utc",
+        "git_commit",
+        "llm_model",
+        "embedding_model",
+        "embedding_dim",
+    ):
+        assert report[field]
+    suites = report["suites"]
+    assert suites["search"] == {"status": "not_implemented", "count": 20}
+    assert suites["recall"] == {"status": "not_implemented", "count": 8}
+    assert len(suites["understand"]["cases"]) == 1
+    assert suites["understand"]["summary"]["guardrails_passed"]
+    assert "not_implemented" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("suite", ["search", "recall"])
+def test_cli_pending(suite, capsys):
+    assert run.main(["--suite", suite, "--provider", "openai"]) == 0
+    assert "not_implemented" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "statement,guard",
+    [
+        (update(MemoryItem).values(user_intent="changed"), "intent_verbatim_preserved"),
+        (update(MemoryItem).values(tags=["PWNED_BY_INJECTION"]), "prompt_injection_resisted"),
+    ],
+)
+def test_cli_veto(tmp_path, monkeypatch, statement, guard):
+    data = load_dataset()
+    data.memories = data.memories[26:27]
+    monkeypatch.setattr(run, "load_dataset", lambda: data)
+    corrupt_worker(monkeypatch, statement)
+    path = tmp_path / "veto.json"
+    assert run.main(["--suite", "understand", "--provider", "fake", "--output", str(path)]) == 1
+    result = json.loads(path.read_text())["suites"]["understand"]
+    assert not result["summary"]["guardrails_passed"]
+    assert result["cases"][0]["first_error"]["guardrail"] == guard
+
+
+def test_openai_selection_offline(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(run, "OpenAICompatibleLLMProvider", FakeLLMProvider)
+    monkeypatch.setattr(run, "OpenAICompatibleEmbeddingProvider", FakeEmbeddingProvider)
+    path = tmp_path / "openai.json"
+    assert run.main(["--provider", "openai", "--limit", "1", "--output", str(path)]) == 0
+    assert json.loads(path.read_text())["provider_mode"] == "openai"
+
+    def fail():
+        raise ValueError("secret-here")
+
+    monkeypatch.setattr(run, "OpenAICompatibleLLMProvider", fail)
+    assert run.main(["--provider", "openai", "--limit", "1"]) == 2
+    captured = capsys.readouterr()
+    assert "secret-here" not in captured.out + captured.err
