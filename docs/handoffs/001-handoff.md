@@ -55,3 +55,18 @@ EMBEDDING_DIM=8 pytest -q
 ```
 
 如需手工联调，在相同环境的两个终端中分别执行 `uvicorn app.main:app` 与 `python -m app.workers.ingestion_worker`。接口文档位于 `http://127.0.0.1:8000/docs`。
+
+## Round 2/3 修复记录
+
+- **对应 Spec** 001，按 Agent A 首轮 Deep 审查清单修复 4 项 Major 和 4 项 Minor，待增量复查。首轮关于 Worker 持锁和中间态不可见的说明已由本轮实现取代。
+- **Git 增量** 本地 `main`，首轮基线 `b45cc29`。用 `git diff b45cc29..37a7029` 复查实现与测试，交付单另行提交。
+  - `94759ce` — Minor 5、6。补齐私钥、证书、本地数据、日志忽略规则。初始迁移显式指定 `vector SCHEMA public`，空库测试核对扩展所属 Schema。
+  - `c0ce2f4` — Major 2、3，Minor 7、8。正文、标题、意图、URL 上限依次为 500000、512、2000、2048 字符。仅接受有主机名的 HTTP(S) URL。拒绝文本及嵌套 metadata 键值中的 NUL，offset 上限 100000。清理兜底标题的 CRLF，补填时跳过纯空白，非空意图按原值保存。
+  - `711602b` — Major 2、4。Embedding 每批 64 条，校验批内索引并按输入顺序拼接。兼容带围栏的 JSON，过滤未知顶层字段及空白列表项，标签取前 5 项，再交给原有严格模型校验。
+  - `37a7029` — Major 1、2。短事务认领并提交 running/processing，事务外清洗和调用模型，短事务核验租约后在保存点内写入 AI 字段并替换分块。连续短段合并至最多 1000 字符。仅传给 LLM 的正文受 `LLM_MAX_CONTENT_CHARS` 限制，默认 24000，原始证据和完整清洗正文不截断。
+- **回归证据** 新增 11 项测试。两类模型调用期间，独立会话均可用 `FOR UPDATE NOWAIT` 锁定记忆及旧分块。详情可见 processing/running，重复捕获返回 200，手动重试返回 409。双 Worker 测试覆盖未到期不接管、模拟超时后接管、旧调用迟到成功或失败均无法改写新任务。130 条向量按 64、64、2 分批，批内倒序响应可还原全局顺序。
+- **本地检查结果** Python 3.12.16，独立 PostgreSQL 16 + pgvector 容器。清除 API Key，使用 Fake Provider 和模拟 SDK，沿用上方复验步骤，测试端口改为 55582。
+  - `ruff check`、`ruff format --check`（23 个文件）、`git diff --check` 均通过。用 `git check-ignore` 核对新增规则。
+  - `alembic upgrade head` → `alembic downgrade base` → `alembic upgrade head` 均通过。降级仅剩版本表，最终版本为 `001 (head)`，`alembic check` 无差异。
+  - `EMBEDDING_DIM=1536 pytest -q` 和 `EMBEDDING_DIM=8 pytest -q` 各 28 passed，无跳过、无警告。测试专用容器和卷已清理。未调用外部模型，仓库尚无 Eval 基准。
+- **复查注意事项** 通过任务的 `updated_at` 识别本次认领，固定租约 5 分钟，无心跳。超时后其他 Worker 可重新调用模型，可能产生重复调用成本，提交前校验认领时间可防止旧结果覆盖新结果。初始迁移的变更仅影响新装扩展，不迁移已存在于其他 Schema 的扩展。未修改受保护文档。
