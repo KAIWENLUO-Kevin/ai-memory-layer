@@ -61,3 +61,6 @@
 - 产品需求文档（V1 MVP）：[docs/PRD.md](./docs/PRD.md)
 - 系统架构与核心 Schema：[docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md)
 - 竖切任务 Spec 目录：`docs/specs/`（交接单见 `docs/handoffs/`）
+- 评测可信根（Golden Set 与 Rubric）：[evals/README.md](./evals/README.md)
+
+> **协作提示**：每次 Agent A 下发 Spec 或打回修复给 Agent B 时，除写入仓库文件外，请同时向用户输出一段**可直接复制粘贴给 Agent B 的完整启动提示词**（明确分支名 `spec/NNN-<name>`、受保护文件红线与验收命令）。

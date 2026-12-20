@@ -125,7 +125,8 @@ flowchart TB
 | `chunk_text` | `TEXT NOT NULL` | 文本块内容 |
 | `embedding` | `VECTOR(1536)` | 稠密向量（维度由配置驱动，默认 1536） |
 | `embedding_model` | `VARCHAR(128)` | 生成该向量的模型名 |
-| `tsv` | `TSVECTOR` | 全文检索索引列 |
+| `embedding_dim` | `INT NOT NULL` | 向量维度（`CHECK (embedding_dim = vector_dims(embedding))`） |
+| `tsv` | `TSVECTOR` | 全文检索索引列（M3 补齐中文 `pg_trgm` / CJK 索引） |
 
 ### 3.4 `memory_edges`（跨记忆关联图）
 | 字段 | 类型 | 说明 |
@@ -161,14 +162,15 @@ flowchart TB
 │   ├── ARCHITECTURE.md
 │   ├── specs/                  # Agent A 下发的竖切 Spec（001-*.md ...）
 │   └── handoffs/               # Agent B 提交的交付单（001-handoff.md ...）
-├── evals/                      # Golden Dataset 与 Recall/Understand 评测脚本
-├── backend/                    # Python FastAPI + Alembic + Async Worker
+├── evals/                      # Agent A 评测可信根（golden/ + rubrics/，Agent B 只读）
+├── backend/                    # Python FastAPI + Alembic + Async Worker + Eval Harness
 │   ├── app/
 │   │   ├── core/               # 配置、数据库、日志
 │   │   ├── models/             # SQLAlchemy 模型
 │   │   ├── schemas/            # Pydantic API 契约
 │   │   ├── services/           # Capture / Understand / Search / Recall / LLM
-│   │   ├── workers/            # 异步任务消费进程
+│   │   ├── workers/            # 异步任务消费进程（3 阶段无锁 + 租约 Fencing）
+│   │   ├── evals/              # 评测运行器、指标器与同题配对比较器（Spec 002）
 │   │   └── api/v1/             # REST 路由
 │   ├── alembic/
 │   └── tests/
