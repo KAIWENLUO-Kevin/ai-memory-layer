@@ -47,7 +47,7 @@ def list_memories(
     consumption_status: Consumption | None = None,
     processing_status: Processing | None = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
-    offset: Annotated[int, Query(ge=0)] = 0,
+    offset: Annotated[int, Query(ge=0, le=100_000)] = 0,
 ) -> list[MemoryView]:
     query = select(MemoryItem)
     if consumption_status is not None:

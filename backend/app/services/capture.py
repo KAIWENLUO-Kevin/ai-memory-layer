@@ -42,7 +42,7 @@ def capture(session: Session, data: CaptureInput) -> CaptureResult:
         .limit(1)
     )
     if memory is not None:
-        if not memory.user_intent and data.user_intent:
+        if not (memory.user_intent or "").strip() and (data.user_intent or "").strip():
             memory.user_intent = data.user_intent
         job = latest_job(session, memory.id)
         if job is None:
@@ -59,7 +59,7 @@ def capture(session: Session, data: CaptureInput) -> CaptureResult:
     )
     session.add(raw)
     session.flush()
-    title = (data.raw_title or "").strip() or data.raw_content.strip().split("\n", 1)[0][:120]
+    title = (data.raw_title or "").strip() or data.raw_content.strip().splitlines()[0].strip()[:120]
     memory = MemoryItem(
         raw_capture_id=raw.id,
         title=title,

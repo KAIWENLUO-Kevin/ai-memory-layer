@@ -1,20 +1,49 @@
 from datetime import datetime
 from typing import Any, Literal
+from urllib.parse import urlsplit
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict, Field, HttpUrl, field_validator
 
 Consumption = Literal["inbox", "snoozed", "done", "archived"]
 Processing = Literal["pending", "processing", "ready", "failed"]
 
 
+def _reject_nul(value: Any) -> None:
+    if isinstance(value, str) and "\x00" in value:
+        raise ValueError("NUL characters are not supported")
+    if isinstance(value, dict):
+        for key, item in value.items():
+            _reject_nul(key)
+            _reject_nul(item)
+    elif isinstance(value, list):
+        for item in value:
+            _reject_nul(item)
+
+
 class CaptureInput(BaseModel):
     source_type: Literal["chrome_ext", "web_url", "web_note", "file_import"]
-    source_url: str | None = None
-    raw_title: str | None = None
-    raw_content: str
-    user_intent: str | None = None
+    source_url: str | None = Field(default=None, max_length=2048)
+    raw_title: str | None = Field(default=None, max_length=512)
+    raw_content: str = Field(max_length=500_000)
+    user_intent: str | None = Field(default=None, max_length=2000)
     metadata: dict[str, Any] | None = None
+
+    @field_validator("*")
+    @classmethod
+    def no_nul(cls, value: Any) -> Any:
+        _reject_nul(value)
+        return value
+
+    @field_validator("source_url")
+    @classmethod
+    def http_url(cls, value: str | None) -> str | None:
+        if value is not None:
+            # Require an explicit authority before HttpUrl can normalize missing slashes.
+            if not urlsplit(value).hostname:
+                raise ValueError("URL must include a host")
+            HttpUrl(value)
+        return value
 
     @field_validator("raw_content")
     @classmethod

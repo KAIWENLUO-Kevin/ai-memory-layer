@@ -80,3 +80,55 @@ def test_enqueue_failure_rolls_back_capture(client, session):
         client.post(f"{PATH}/captures", json=NOTE)
     for table in (RawCapture, MemoryItem, IngestionJob):
         assert session.scalar(select(func.count()).select_from(table)) == 0
+
+
+def test_capture_boundaries_and_offset(client):
+    url = f"{PATH}/captures"
+    fields = {
+        "raw_content": "字" * 500_000,
+        "raw_title": "t" * 512,
+        "user_intent": "i" * 2000,
+        "source_url": "https://example.org/".ljust(2048, "x"),
+    }
+    for key, value in fields.items():
+        assert client.post(url, json={**NOTE, key: value + "x"}).status_code == 422
+    assert client.post(url, json={**NOTE, **fields}).status_code == 202
+    assert client.get(f"{PATH}/memories?offset=100000").status_code == 200
+    assert client.get(f"{PATH}/memories?offset=100001").status_code == 422
+
+
+def test_url_schemes_and_hosts(client):
+    url = f"{PATH}/captures"
+    for invalid in [
+        "javascript:alert(1)",
+        "data:text/html,x",
+        "ftp://host",
+        "/note",
+        "http://",
+        "https:///no-host",
+        "http://:80/",
+        "https://bad host/",
+    ]:
+        assert client.post(url, json={**NOTE, "source_url": invalid}).status_code == 422
+    assert (
+        client.post(url, json={**NOTE, "source_url": "http://localhost:8080/"}).status_code == 202
+    )
+
+
+def test_reject_nul_in_text_or_nested_metadata(client):
+    url = f"{PATH}/captures"
+    for key in ["raw_content", "raw_title", "user_intent", "source_url"]:
+        assert client.post(url, json={**NOTE, key: "https://example.org/a\x00b"}).status_code == 422
+    for nested in [{"list": [{"bad\x00key": 1}]}, {"list": [{"key": "val\x00ue"}]}]:
+        assert client.post(url, json={**NOTE, "metadata": nested}).status_code == 422
+
+
+def test_crlf_title_and_whitespace_backfill(client):
+    url = f"{PATH}/captures"
+    note = {**NOTE, "raw_content": "  Heading  \r\nbody"}
+    mid = client.post(url, json=note).json()["memory_id"]
+    for intent in [" \n ", "  keep me  "]:
+        assert client.post(url, json={**note, "user_intent": intent}).status_code == 200
+        item = client.get(f"{PATH}/memories/{mid}").json()
+        assert item["title"] == "Heading"
+        assert item["user_intent"] == (intent if intent.strip() else None)
