@@ -269,3 +269,68 @@ def test_feedback(session, client, provider):
         list(session.scalars(select(FeedbackAction.id).order_by(FeedbackAction.created_at)))
         == actions
     )
+
+
+def test_recent_processed_anchors_are_not_citations(session):
+    mid = seed(session, "pgvector")
+    seed(session, "pgvector", days=1, consumption_status="done")
+    seed(session, "pgvector", days=2, consumption_status="snoozed", next_review_at=NOW + DAY)
+    session.commit()
+    card = daily_recall(session, FakeLLMProvider(), now=NOW).items[0]
+    assert card.memory_id == mid and card.score > 0.35
+    assert card.evidence_memory_ids == []
+
+
+def test_feedback_during_generation_wins(session, client):
+    mid = seed(session)
+    session.commit()
+
+    def generate(*args):
+        result = client.post(feedback(mid), json={"action": "archive"})
+        return RecallReasonResult(reason_text=f"HTTP {result.status_code}", evidence_memory_ids=[])
+
+    assert not daily_recall(session, Mock(generate_recall_reason=generate), now=NOW).items
+    assert session.get_one(MemoryItem, mid).consumption_status == "archived"
+    assert not session.scalar(select(RecallEvent.id))
+
+
+def test_utc_day_and_filtered_empty_batch(session):
+    mid = seed(session)
+    session.commit()
+    llm = Mock(wraps=FakeLLMProvider())
+    end = NOW.replace(hour=23, minute=59, second=59)
+    first = daily_recall(session, llm, now=end)
+    assert first.items and not first.cached
+    session.get_one(MemoryItem, mid).consumption_status = "done"
+    session.commit()
+    cached = daily_recall(session, llm, now=end)
+    assert cached.cached and not cached.items
+    assert llm.generate_recall_reason.call_count == 1
+    session.get_one(MemoryItem, mid).consumption_status = "inbox"
+    session.commit()
+    assert not daily_recall(session, llm, now=end + timedelta(seconds=1)).cached
+    assert llm.generate_recall_reason.call_count == 2
+
+
+def test_no_context_rejects_target_as_evidence(session, monkeypatch):
+    mid = seed(session)
+    session.commit()
+    llm = Mock()
+    llm.generate_recall_reason.return_value = RecallReasonResult(
+        reason_text="虚构近期收藏", evidence_memory_ids=[mid]
+    )
+    monkeypatch.setattr(settings, "recall_min_score", 0.8)
+    assert not daily_recall(session, llm, now=NOW).items
+    llm.generate_recall_reason.assert_not_called()
+    monkeypatch.setattr(settings, "recall_min_score", 0.15)
+    card = daily_recall(session, llm, now=NOW).items[0]
+    assert card.evidence_memory_ids == [] and "虚构" not in card.reason_text
+
+
+def test_missing_key_redacted(client, monkeypatch):
+    from pydantic import SecretStr
+
+    monkeypatch.setattr(settings, "use_fake_providers", False)
+    monkeypatch.setattr(settings, "llm_api_key", SecretStr(""))
+    r = client.get(DAILY)
+    assert r.status_code == 503 and r.json() == {"detail": "LLM unavailable"}

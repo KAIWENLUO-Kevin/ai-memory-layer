@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session, defer
 from app.models import MemoryItem, RecallEvent
 from app.schemas.recall import DailyRecallResponse, RecallCardView, RecallEvidenceSummary
 from app.services.llm import UUID_LITERAL, LLMProvider, RecallReasonResult, recall_template
-from app.services.recall.ranking import Candidate, eligible, rank
+from app.services.recall.ranking import Candidate, can_cite, eligible, rank
 
 
 def _reason(llm: LLMProvider, c: Candidate, now: datetime) -> RecallReasonResult:
@@ -150,7 +150,10 @@ def daily_recall(
                     m.consumption_status == "snoozed"
                     and (not m.next_review_at or m.next_review_at > now)
                 )
-                or any(e.memory_id not in locked for e in c.evidence)
+                or any(
+                    e.memory_id not in locked or not can_cite(locked[e.memory_id], now)
+                    for e in c.evidence
+                )
             ):
                 continue
             m.resurface_score = c.score

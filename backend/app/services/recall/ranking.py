@@ -32,9 +32,19 @@ def eligible(now: datetime):
     )
 
 
+def can_cite(item: MemoryItem, now: datetime) -> bool:
+    return item.consumption_status == "inbox" or (
+        item.consumption_status == "snoozed"
+        and item.next_review_at is not None
+        and item.next_review_at <= now
+    )
+
+
 def _terms(item: MemoryItem) -> set[str]:
     text = f"{item.title} {item.cleaned_markdown[:4096]}".casefold()
     words = set(re.findall(r"[a-z][a-z0-9_]{2,}", text)) - {
+        "always",
+        "only",
         "and",
         "the",
         "for",
@@ -52,7 +62,7 @@ def _terms(item: MemoryItem) -> set[str]:
         "com",
     }
     words.update(re.findall(r"(?=([一-鿿]{2}))", text))
-    return words
+    return words - {"可以", "上的", "一个", "我们", "通过", "这个", "以及", "记录", "实测"}
 
 
 def _signals(session: Session, ids: list[UUID], anchors: list[UUID]):
@@ -141,6 +151,9 @@ def _affinities(session: Session, items: list[MemoryItem], now: datetime):
                 hint = edge.relation_type if edge else ("共同词项" if lexical else "语义相似")
                 matches.append((value, a.created_at, a.id, hint, a))
         matches.sort(reverse=True)
+        # Recent history informs affinity, but only citing
+        # a still-actionable anchor respects done and snooze feedback.
+        citations = [match for match in matches if can_cite(match[-1], now)]
         evidence = [
             RecallEvidenceItem(
                 memory_id=a.id,
@@ -149,7 +162,7 @@ def _affinities(session: Session, items: list[MemoryItem], now: datetime):
                 age_days=(now - a.created_at).days,
                 relation_hint=hint,
             )
-            for _, _, _, hint, a in matches[:2]
+            for _, _, _, hint, a in citations[:2]
         ]
         result[m.id] = (matches[0][0] if matches else 0.0, evidence)
     return result
