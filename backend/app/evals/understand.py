@@ -6,6 +6,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.evals.corpus import process_with_retry
 from app.evals.isolation import isolated_schema
 from app.evals.loader import GUARDRAILS, MemoryCase
 from app.models import MemoryChunk, MemoryItem, RawCapture
@@ -66,9 +67,15 @@ def _evaluate_case(
 ) -> dict:
     start = perf_counter()
     with session.begin():
-        memory_id = capture(session, case).memory_id
+        captured = capture(session, case)
+        memory_id = captured.memory_id
         before = _snapshot(session, memory_id)
-    process_next_job(session, llm, embedder)
+    process_with_retry(
+        session,
+        captured.job_id,
+        lambda: process_next_job(session, llm, embedder),
+        measure_output=True,
+    )
     elapsed = (perf_counter() - start) * 1000
     session.expire_all()
     item = session.get_one(MemoryItem, memory_id)

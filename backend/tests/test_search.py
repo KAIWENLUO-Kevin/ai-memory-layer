@@ -228,8 +228,12 @@ def test_provider_reuse_and_redaction(client, monkeypatch, request):
     monkeypatch.setattr(settings, "embedding_model", "other")
     assert routes.get_embedding_provider() is not one
     monkeypatch.setattr(settings, "embedding_api_key", SecretStr("rotated-test"))
-    routes.get_embedding_provider()
+    rotated = routes.get_embedding_provider()
     assert factory.call_count == 3
+    monkeypatch.setattr(settings, "llm_timeout_seconds", settings.llm_timeout_seconds / 2)
+    updated = routes.get_embedding_provider()
+    assert updated is not rotated and routes.get_embedding_provider() is updated
+    assert factory.call_count == 4
 
 
 def test_unfiltered_dense_excludes_nan_distance(session, client, provider):

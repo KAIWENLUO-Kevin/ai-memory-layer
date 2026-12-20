@@ -51,6 +51,13 @@ class MemoryItem(Base):
     __tablename__ = "memory_items"
     __table_args__ = (
         Index(
+            "ix_memory_items_recall_candidates",
+            "processing_status",
+            "consumption_status",
+            "next_review_at",
+            "created_at",
+        ),
+        Index(
             "ix_memory_items_summary_trgm",
             "ai_summary",
             postgresql_using="gin",
@@ -157,9 +164,18 @@ Index("uq_memory_edges_pair", *EDGE_PAIR, unique=True)
 
 class RecallEvent(Base):
     __tablename__ = "recall_events"
+    __table_args__ = (
+        Index("ix_recall_events_surface_shown", "surface", "shown_at"),
+        CheckConstraint(
+            "surface IN ('daily_home','search','context_sidebar')", name="ck_recall_surface"
+        ),
+        CheckConstraint("rank_position >= 1", name="ck_recall_rank_positive"),
+    )
 
     id: Mapped[PrimaryKey]
-    memory_id: Mapped[UUID] = mapped_column(ForeignKey("memory_items.id"), index=True)
+    memory_id: Mapped[UUID] = mapped_column(
+        ForeignKey("memory_items.id", ondelete="CASCADE"), index=True
+    )
     surface: Mapped[str] = mapped_column(String(32))
     reason_text: Mapped[str]
     evidence_memory_ids: Mapped[list[UUID]] = mapped_column(ARRAY(Uuid))
@@ -169,10 +185,24 @@ class RecallEvent(Base):
 
 class FeedbackAction(Base):
     __tablename__ = "feedback_actions"
+    __table_args__ = (
+        Index("ix_feedback_actions_memory_created", "memory_id", "created_at"),
+        CheckConstraint(
+            "action IN ('open','snooze','done','not_useful','archive')", name="ck_feedback_action"
+        ),
+        CheckConstraint(
+            "(action = 'snooze' AND snooze_until IS NOT NULL) OR (action <> 'snooze' AND snooze_until IS NULL)",
+            name="ck_feedback_snooze_until",
+        ),
+    )
 
     id: Mapped[PrimaryKey]
-    memory_id: Mapped[UUID] = mapped_column(ForeignKey("memory_items.id"), index=True)
-    recall_event_id: Mapped[UUID | None] = mapped_column(ForeignKey("recall_events.id"), index=True)
+    memory_id: Mapped[UUID] = mapped_column(
+        ForeignKey("memory_items.id", ondelete="CASCADE"), index=True
+    )
+    recall_event_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("recall_events.id", ondelete="SET NULL"), index=True
+    )
     action: Mapped[str] = mapped_column(String(32))
     snooze_until: Mapped[Timestamp | None]
     created_at: Mapped[Created]

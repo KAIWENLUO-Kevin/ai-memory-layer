@@ -23,6 +23,12 @@ class Settings(BaseSettings):
     embedding_model: str = "text-embedding-3-small"
     embedding_dim: int = Field(default=1536, ge=1, le=16000)
 
+    llm_timeout_seconds: float = Field(default=60.0, gt=0, le=300)
+    recall_min_age_days: int = Field(default=3, ge=0, le=36500)
+    recall_recent_window_days: int = Field(default=7, ge=0, le=36500)
+    recall_min_score: float = Field(default=0.15, ge=0)
+    recall_min_dense_similarity: float = Field(default=0.55, ge=0, le=1)
+
     search_min_dense_similarity: float = Field(default=0.30, ge=-1, le=1)
     search_min_sparse_score: float = Field(default=0.15, ge=0, le=1)
     search_rrf_k: int = Field(default=60, ge=1)
