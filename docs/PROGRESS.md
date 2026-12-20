@@ -1,7 +1,7 @@
 # PROGRESS.md — 项目进度与关键决策看板
 
 > **维护者**：Agent A（产品与总负责人）
-> **最后更新**：2026-12-20（M2 封版落盘，准备在新对话启动 M3 / Spec 003）
+> **最后更新**：2026-12-20（Spec 003 已定稿并下发，等待 Agent B 在 `spec/003-hybrid-search-and-graph` 分支开发）
 
 ---
 
@@ -12,10 +12,7 @@
   - `Phase 0`（产品 PRD + 系统架构定稿）
   - `M1 / Spec 001`（后端基础骨架 + 7 张 pgvector 表 + 模型抽象层 + 异步捕获与三阶段无锁 Worker）→ Tag **`v0.1.0-spec001`**
   - `M2 / Spec 002`（`evals/` 评测可信根 + `backend/app/evals/` 运行器、指标器与同题配对比较器）→ Tag **`v0.2.0-spec002`**
-- **下一步行动者**：下一位 **Agent A** 启动 **Phase 3 / M3（Spec 003：混合检索 RRF + Memory Graph 自动关联）**：
-  1. 编写 `docs/specs/003-hybrid-search-and-graph.md` 并提交到 `main`；
-  2. 输出可直接复制给 **Agent B** 的启动提示词，让 Agent B 从最新 `main` 切出 **`spec/003-hybrid-search-and-graph`** 分支进行 TDD 开发；
-  3. 同步确认用户是否希望在 M3 阶段接入真实模型 API Key（DeepSeek / OpenAI / Gemini / Ollama）跑首次真实模型 Eval 基线。
+- **下一步行动者**：**Agent B（开发工程师）** 从最新 `main` 切出 **`spec/003-hybrid-search-and-graph`** 分支，按 [docs/specs/003-hybrid-search-and-graph.md](./specs/003-hybrid-search-and-graph.md) 执行 TDD 开发并提交 `docs/handoffs/003-handoff.md`；随后交由 **Agent A** 按 `Deep` 审查标准验收，并在验收阶段接入人类提供的真实模型 API Key 跑出首次真实模型 Eval 基线（检验 `Recall@5 >= 0.85`）。
 
 ---
 
@@ -32,6 +29,8 @@
 | 2026-12-20 | Git 版本管理规范 | **单主干 `main` + 自 Spec 002 起按 `spec/NNN-<name>` 切独立分支（B 严禁直推 `main`）+ Prompt 与 Eval 同库追踪 + 里程碑打 Tag** | [AGENTS.md](../AGENTS.md)、[DEV_FRAMEWORK.md](./DEV_FRAMEWORK.md) |
 | 2026-12-20 | Eval 可信根隔离策略 | **`evals/`（Golden Set + Rubric）归 Agent A 独占维护，Agent B 严禁修改**；评测运行器与配对比较器实现在 `backend/app/evals/`，CLI 禁止 `--output` 写入 `evals/` | [evals/README.md](../evals/README.md) |
 | 2026-12-20 | 远端私有仓库 | 已关联 GitHub 私有仓库 `origin`：`https://github.com/KAIWENLUO-Kevin/ai-memory-layer.git` | `.gitignore` 已加固覆盖 `.env`/私钥/DB 转储/日志 |
+| 2026-12-20 | M3 中文检索与向量索引选型 | **PostgreSQL 原生 `pg_trgm`（GIN `gin_trgm_ops`）+ 现有 `tsvector('simple')` 双路稀疏 + `embedding_dim <= 2000` 建 HNSW 索引** | 零额外 Docker 镜像依赖，同时在 `002` 迁移收紧 `memory_edges` 与 `ingestion_jobs` 约束 |
+| 2026-12-20 | M3 模型联调与收口策略 | **开发/单测保持 Fake Provider 离线可复现；M3 验收时由人类提供真实 API Key 跑首次真实基线**；一并收口 Spec 002 遗留 3 项 Minor 并扩展 `compare.py --suite search` | [003-hybrid-search-and-graph.md](./specs/003-hybrid-search-and-graph.md) |
 
 ---
 
@@ -42,7 +41,7 @@
 | `000` | Phase 0: PRD & ARCHITECTURE 定稿 | `Done` | Agent A | - | - | [PRD.md](./PRD.md)、[ARCHITECTURE.md](./ARCHITECTURE.md) |
 | `001` | M1: 后端骨架、7 表 Schema、模型抽象层与异步捕获管线 | `Done` | Agent B → A | 3 / 3 | `v0.1.0-spec001` | [001-spec](./specs/001-foundation-and-capture.md) / [001-handoff](./handoffs/001-handoff.md)；29/29 tests |
 | `002` | M2: Eval 基准集可信根、离线评测 Harness 与配对比较器 | `Done` | Agent A + B → A | 1 / 3 | `v0.2.0-spec002` | [002-spec](./specs/002-eval-harness.md) / [002-handoff](./handoffs/002-handoff.md)；84/84 tests |
-| `003` | M3: 混合检索（RRF）与 Memory Graph 自动关联 | `Next` | Agent A → B (`spec/003-hybrid-search-and-graph`) | - | - | 下一步立即启动（详见 §5 与 §6） |
+| `003` | M3: 混合检索（RRF）与 Memory Graph 自动关联 | `Ready for Dev` | Agent B (`spec/003-hybrid-search-and-graph`) | - | - | [003-spec](./specs/003-hybrid-search-and-graph.md)（含 Spec 002 3 项 Minor 收口与 `compare.py --suite search`） |
 | `004` | M4: Proactive Recall Engine 与 5 种反馈动作闭环 | `Pending` | Agent A → B (`spec/004-proactive-recall`) | - | - | 接入 `evals/golden/recall_scenarios.jsonl`（8 场景） |
 | `005` | M5: Next.js Web 主应用 + Chrome 端侧捕获插件 | `Pending` | Agent A → B (`spec/005-web-and-extension`) | - | - | 启动前需先在本机安装 Node.js |
 
@@ -66,12 +65,11 @@
 
 ## 5. 下一步待办事项（Next Actions）
 
-1. **编写并下发 Spec 003（`docs/specs/003-hybrid-search-and-graph.md`）**，覆盖：
-   - Alembic 新迁移（`002_search_and_graph.py`）：中文检索索引（`pg_trgm` + GIN `gin_trgm_ops`）、`memory_chunks.embedding` HNSW 索引（注意 2000 维上限）、`ix_jobs_due` 调整为 `(job_type, status, run_after, created_at)` 优先支持多 `job_type`；
-   - 混合检索服务与 `POST /api/v1/search`（pgvector 稠密检索 + 中文/关键词稀疏检索 + RRF 融合 + 返回匹配片段、`user_intent` 与关联边）；
-   - Memory Graph 自动关联（`job_type="link"` 异步任务 + 向量 Top-K 候选 + LLM 轻量判定写入 `memory_edges`，记录 `relation_type`、`strength`、`reason`）；
-   - 将真实混合检索接入 `backend/app/evals/run.py --suite search`，跑通 `evals/golden/search_queries.jsonl` 20 条查询的 `Recall@5`、`MRR@5`、`negative_rejection_rate` 评测。
-2. **明确真实模型联调时机**：在 Spec 003 实现或验收阶段，询问用户是否提供 OpenAI-Compatible API Key（DeepSeek / OpenAI / Gemini / Ollama），跑出第一份真实模型基线报告检验 `Recall@5 >= 0.85`。
+1. **Agent B 在 `spec/003-hybrid-search-and-graph` 实现 Spec 003**（详见 [docs/specs/003-hybrid-search-and-graph.md](./specs/003-hybrid-search-and-graph.md)），完成后提交 `docs/handoffs/003-handoff.md`。
+2. **Agent A 验收 M3（Deep 3 视角审查 + 真实模型联调）**：
+   - 运行全量测试与 `evals --suite all --provider fake` 离线复验；
+   - 由用户提供 OpenAI-Compatible API Key（DeepSeek / OpenAI / Gemini / Ollama）跑出首次真实模型 Eval 基线，验证 `Recall@5 >= 0.85` 与负样本拒识效果；
+   - 合并 `spec/003-hybrid-search-and-graph` 回 `main` 并打里程碑标签 **`v0.3.0-spec003`**。
 3. **M5 前置环境**：进入 M5 前提醒用户安装 Node.js / `npx`（顺便可运行 `npx skills add obra/superpowers -g -y`）。
 
 ---
