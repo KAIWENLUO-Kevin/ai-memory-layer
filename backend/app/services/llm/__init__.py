@@ -1,4 +1,5 @@
 import json
+import re
 from hashlib import shake_256
 from typing import Protocol, Self
 
@@ -69,6 +70,19 @@ def _client(url: str, key: SecretStr) -> OpenAI:
     return OpenAI(base_url=url, api_key=key.get_secret_value(), timeout=30.0, max_retries=0)
 
 
+def _parse_understanding(content: str) -> UnderstandingResult:
+    fence = re.fullmatch(r"```(?:json)?(.*)```", content.strip(), re.IGNORECASE | re.DOTALL)
+    data = json.loads(fence.group(1) if fence else content)
+    if not isinstance(data, dict):
+        return UnderstandingResult.model_validate(data)
+    fields = {k: v for k, v in data.items() if k in UnderstandingResult.model_fields}
+    for key in ("key_points", "tags"):
+        if isinstance(items := fields.get(key), list):
+            items = [item for item in items if not isinstance(item, str) or item.strip()]
+            fields[key] = items[:5] if key == "tags" else items
+    return UnderstandingResult.model_validate(fields)
+
+
 class OpenAICompatibleLLMProvider:
     def __init__(self, client: OpenAI | None = None):
         self.client = client or _client(settings.llm_base_url, settings.llm_api_key)
@@ -95,23 +109,25 @@ class OpenAICompatibleLLMProvider:
         )
         if not response.choices:
             raise ValueError("Missing chat output")
-        return UnderstandingResult.model_validate_json(response.choices[0].message.content or "")
+        return _parse_understanding(response.choices[0].message.content or "")
 
 
 class OpenAICompatibleEmbeddingProvider:
+    BATCH_SIZE = 64
+
     def __init__(self, client: OpenAI | None = None, dim: int = settings.embedding_dim):
         self.client = client or _client(settings.embedding_base_url, settings.embedding_api_key)
         self.dim = dim
 
     def embed_texts(self, texts: list[str]) -> EmbeddingResult:
-        response = self.client.embeddings.create(
-            model=settings.embedding_model, input=texts, encoding_format="float"
-        )
-        rows = sorted(response.data, key=lambda row: row.index)
-        if [row.index for row in rows] != list(range(len(texts))):
-            raise ValueError("Invalid embedding response indices")
-        return EmbeddingResult(
-            vectors=[row.embedding for row in rows],
-            model_name=settings.embedding_model,
-            dim=self.dim,
-        )
+        vectors = []
+        for start in range(0, len(texts), self.BATCH_SIZE):
+            batch = texts[start : start + self.BATCH_SIZE]
+            response = self.client.embeddings.create(
+                model=settings.embedding_model, input=batch, encoding_format="float"
+            )
+            rows = sorted(response.data, key=lambda row: row.index)
+            if [row.index for row in rows] != list(range(len(batch))):
+                raise ValueError("Invalid embedding response indices")
+            vectors.extend(row.embedding for row in rows)
+        return EmbeddingResult(vectors=vectors, model_name=settings.embedding_model, dim=self.dim)

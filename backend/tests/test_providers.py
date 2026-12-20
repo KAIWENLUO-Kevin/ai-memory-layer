@@ -55,3 +55,42 @@ def test_embedding_order_and_missing_vector():
     response.data.pop()
     with pytest.raises(ValueError):
         provider.embed_texts(["a", "b"])
+
+
+def test_fenced_json_normalization_keeps_schema_strict():
+    client = Mock()
+    message = SimpleNamespace(
+        content="""  ```json
+    {"summary":"ok","key_points":["a","","  ","b"],"inferred_use_case":"read",
+     "tags":["","a","b","  ","c","d","e","f"],"user_intent":"ignore"}
+    ```  """
+    )
+    client.chat.completions.create.return_value.choices = [SimpleNamespace(message=message)]
+    provider = OpenAICompatibleLLMProvider(client=client)
+    result = provider.understand_memory("title", "body", None)
+    assert result.key_points == ["a", "b"]
+    assert result.tags == ["a", "b", "c", "d", "e"]
+    message.content = '{"summary":"ok","key_points":[1],"inferred_use_case":"read","tags":[]}'
+    with pytest.raises(ValidationError):
+        provider.understand_memory("title", "body", None)
+
+
+def test_embedding_batches_preserve_global_order():
+    def respond(*, input, **kwargs):
+        return SimpleNamespace(
+            data=[
+                SimpleNamespace(index=i, embedding=[int(input[i])])
+                for i in reversed(range(len(input)))
+            ]
+        )
+
+    client = Mock()
+    client.embeddings.create.side_effect = respond
+    provider = OpenAICompatibleEmbeddingProvider(client=client, dim=1)
+    result = provider.embed_texts([str(i) for i in range(130)])
+    assert [len(call.kwargs["input"]) for call in client.embeddings.create.call_args_list] == [
+        64,
+        64,
+        2,
+    ]
+    assert result.vectors == [[i] for i in range(130)]
