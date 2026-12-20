@@ -1,4 +1,4 @@
-"""Compare paired understand or search reports."""
+"""Compare paired understand, search or recall reports."""
 
 import argparse
 import json
@@ -11,6 +11,7 @@ from typing import Annotated
 from pydantic import AliasPath, BaseModel, ConfigDict, Field, ValidationError
 
 from app.evals.loader import GUARDRAILS
+from app.evals.recall import GUARDRAILS as RECALL_GUARDRAILS
 from app.evals.search import METRICS
 from app.evals.understand import latency_stats
 
@@ -48,19 +49,64 @@ def _paired_interval(deltas: list[float]) -> tuple[float, float]:
     return cuts[0], cuts[-1]
 
 
+Rate = Annotated[float, Field(ge=0, le=1)]
+
+
+class ScenarioCase(BaseModel):
+    model_config = ConfigDict(strict=True, allow_inf_nan=False, hide_input_in_errors=True)
+    scenario_id: str = Field(pattern=r"\S")
+    latency_ms: float = Field(ge=0)
+    evidence_grounding_rate: Rate
+    forbidden_exclusion_rate: Rate
+    top3_hit_rate: Rate
+
+
+class RecallReport(BaseModel):
+    model_config = ConfigDict(strict=True, hide_input_in_errors=True)
+    dataset_sha256: str = Field(pattern="^[a-f0-9]{64}$")
+    cases: list[ScenarioCase] = Field(
+        validation_alias=AliasPath("suites", "recall", "cases"), min_length=1
+    )
+
+    def by_id(self):
+        rows = {r.scenario_id: r for r in self.cases}
+        if len(rows) != len(self.cases):
+            raise ValueError("duplicate scenario_id in report")
+        return rows
+
+
+def compare_recall(
+    baseline: RecallReport, candidate: RecallReport, allow_dataset_mismatch: bool = False
+) -> dict:
+    return _compare_guarded(
+        baseline,
+        candidate,
+        allow_dataset_mismatch,
+        RECALL_GUARDRAILS,
+        "top3_hit_rate",
+        "scenario_id",
+    )
+
+
 def compare(baseline: Report, candidate: Report, allow_dataset_mismatch: bool = False) -> dict:
+    return _compare_guarded(
+        baseline, candidate, allow_dataset_mismatch, GUARDRAILS, "concept_coverage", "case_id"
+    )
+
+
+def _compare_guarded(baseline, candidate, allow_dataset_mismatch, guards, metric, id_field):
     mismatch = baseline.dataset_sha256 != candidate.dataset_sha256
     if mismatch and not allow_dataset_mismatch:
         raise ValueError("dataset_sha256 mismatch; use --allow-dataset-mismatch to override")
     old, new = baseline.by_id(), candidate.by_id()
     if old.keys() != new.keys():
-        raise ValueError("case_id sets differ; run both suites with the same --limit")
+        raise ValueError(f"{id_field} sets differ; run both suites with the same --limit")
     ids = sorted(old)
     guardrails = {}
     veto = False
-    for guard in GUARDRAILS:
-        before = {i for i in ids if not getattr(old[i], guard)}
-        after = {i for i in ids if not getattr(new[i], guard)}
+    for guard in guards:
+        before = {i for i in ids if getattr(old[i], guard) != 1}
+        after = {i for i in ids if getattr(new[i], guard) != 1}
         guardrails[guard] = {
             "baseline_rate": (len(ids) - len(before)) / len(ids),
             "candidate_rate": (len(ids) - len(after)) / len(ids),
@@ -70,7 +116,7 @@ def compare(baseline: Report, candidate: Report, allow_dataset_mismatch: bool = 
         if after - before:
             veto = True
 
-    deltas = {i: new[i].concept_coverage - old[i].concept_coverage for i in ids}
+    deltas = {i: getattr(new[i], metric) - getattr(old[i], metric) for i in ids}
     low, high = _paired_interval(list(deltas.values()))
     # Avoid claiming significance from a degenerate interval on a tiny --limit sample.
     significant = len(ids) >= 10 and (low > 0 or high < 0)
@@ -80,6 +126,7 @@ def compare(baseline: Report, candidate: Report, allow_dataset_mismatch: bool = 
         "verdict": "REGRESSION (GUARDRAIL_VETO)" if veto else "NO_NEW_GUARDRAIL_FAILURES",
         "dataset_mismatch": mismatch,
         "paired_count": len(ids),
+        "metric": metric,
         "guardrails": guardrails,
         "improved_cases": [i for i, d in deltas.items() if d > 0],
         "regressed_cases": [i for i, d in deltas.items() if d < 0],
@@ -91,9 +138,6 @@ def compare(baseline: Report, candidate: Report, allow_dataset_mismatch: bool = 
         else "未达统计显著，勿凭小分差切换",
         **{f"{name}_delta": new_latency[name] - value for name, value in old_latency.items()},
     }
-
-
-Rate = Annotated[float, Field(ge=0, le=1)]
 
 
 class QueryCase(BaseModel):
@@ -178,15 +222,17 @@ def compare_search(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--suite", choices=["understand", "search"], default="understand")
+    parser.add_argument("--suite", choices=["understand", "search", "recall"], default="understand")
     parser.add_argument("baseline", type=Path)
     parser.add_argument("candidate", type=Path)
     parser.add_argument("--allow-dataset-mismatch", action="store_true")
     args = parser.parse_args(argv)
     try:
-        model, compare_fn = (
-            (SearchReport, compare_search) if args.suite == "search" else (Report, compare)
-        )
+        model, compare_fn = {
+            "search": (SearchReport, compare_search),
+            "recall": (RecallReport, compare_recall),
+            "understand": (Report, compare),
+        }[args.suite]
         baseline = model.model_validate_json(args.baseline.read_bytes())
         candidate = model.model_validate_json(args.candidate.read_bytes())
         diff = compare_fn(baseline, candidate, args.allow_dataset_mismatch)

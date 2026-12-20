@@ -272,16 +272,37 @@ def test_cli_all(tmp_path, capsys):
     assert suites["search"]["status"] == "completed"
     assert len(suites["search"]["cases"]) == 1
     assert suites["search"]["corpus_count"] == 30
-    assert suites["recall"] == {"status": "not_implemented", "count": 8}
+    assert suites["recall"]["status"] == "completed"
+    assert suites["recall"]["summary"]["count"] == 1
     assert len(suites["understand"]["cases"]) == 1
     assert suites["understand"]["summary"]["guardrails_passed"]
-    assert "not_implemented" in capsys.readouterr().out
+    assert "top3_hit_rate" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("suite", ["recall"])
-def test_cli_pending(suite, capsys):
-    assert run.main(["--suite", suite, "--provider", "openai"]) == 0
-    assert "not_implemented" in capsys.readouterr().out
+def test_cli_recall(suite, capsys, tmp_path):
+    path = tmp_path / "recall.json"
+    before = eval_schemas()
+    assert run.main(["--suite", suite, "--provider", "fake", "--output", str(path)]) == 0
+    assert eval_schemas() == before
+    report = json.loads(path.read_text())["suites"]["recall"]
+    assert report["summary"]["guardrails_passed"] and report["summary"]["top3_hit_rate"] == 1
+    assert {k: v["count"] for k, v in report["by_split"].items()} == {"boundary": 4, "retention": 4}
+    data = load_dataset()
+    assert report["corpus_count"] == len(set().union(*(s.references() for s in data.scenarios)))
+    rows = report["cases"]
+    for row, scenario in zip(rows, data.scenarios, strict=True):
+        assert row["scenario_id"] == scenario.scenario_id
+        assert row["first_error"] is None
+        assert row["evidence_grounding_rate"] == row["forbidden_exclusion_rate"] == 1
+        if scenario.expected_top3_any_of:
+            assert row["returned_memory_ids"][0] in scenario.expected_top3_any_of
+    assert rows[0]["returned_memory_ids"][0] == "mem-001"
+    assert rows[0]["evidence_by_memory"]["mem-001"]
+    assert rows[0]["evidence_by_memory"]["mem-026"] == []
+    assert not rows[6]["evidence_memory_ids"]
+    assert not rows[7]["returned_memory_ids"]
+    assert "top3_hit_rate" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize(
@@ -527,3 +548,71 @@ def test_search_retries_queued_understand(always_fails):
     else:
         assert evaluate(*args)["corpus_count"] == 1 and len(times) == 2
     assert times[1] - times[0] >= 0.95
+
+
+@pytest.mark.parametrize("exhaust", [False, True])
+def test_understand_timeout_retry(exhaust):
+    from time import monotonic
+
+    times = []
+
+    class Flaky(FakeLLMProvider):
+        def understand_memory(self, *args):
+            times.append(monotonic())
+            if exhaust or len(times) == 1:
+                raise TimeoutError("secret")
+            return super().understand_memory(*args)
+
+    report = understand.evaluate(load_dataset().memories[:1], Flaky(), FakeEmbeddingProvider())
+    assert len(times) == (3 if exhaust else 2)
+    assert times[1] - times[0] >= 0.95
+    assert report["summary"]["guardrails_passed"] is not exhaust
+    assert "secret" not in json.dumps(report)
+
+
+@pytest.mark.parametrize("guard", ["evidence_grounding_rate", "forbidden_exclusion_rate"])
+def test_compare_recall(guard, tmp_path, capsys):
+    def report():
+        return {
+            "dataset_sha256": "b" * 64,
+            "suites": {
+                "recall": {
+                    "cases": [
+                        {
+                            "scenario_id": key,
+                            "latency_ms": 20,
+                            "top3_hit_rate": 1.0,
+                            "evidence_grounding_rate": 1.0,
+                            "forbidden_exclusion_rate": 1.0,
+                        }
+                        for key in ["a", "b"]
+                    ]
+                }
+            },
+        }
+
+    base, new = report(), report()
+    rows = new["suites"]["recall"]["cases"]
+    rows.reverse()
+    rows[0]["top3_hit_rate"] = 0.0
+    rows[0]["latency_ms"] += 10
+    assert paired_cli(tmp_path, base, new, "--suite", "recall") == 0
+    diff = json.loads(capsys.readouterr().out)
+    assert diff["mean_delta"] == -0.5 and diff["ci95"] == [-1, 0]
+    assert diff["latency_ms_p50_delta"] == 5
+    assert diff["regressed_cases"] == ["b"]
+    rows[0][guard] = 0
+    assert paired_cli(tmp_path, base, new, "--suite", "recall") == 1
+    diff = json.loads(capsys.readouterr().out)
+    assert diff["verdict"] == "REGRESSION (GUARDRAIL_VETO)"
+    assert diff["guardrails"][guard]["new_failures"] == ["b"]
+
+
+def test_recall_guardrail_exit(monkeypatch, tmp_path):
+    data = load_dataset()
+    data.scenarios[0].allowed_evidence_ids = []
+    monkeypatch.setattr(run, "load_dataset", lambda: data)
+    output = tmp_path / "veto.json"
+    assert run.main(["--suite", "recall", "--limit", "1", "--output", str(output)]) == 1
+    row = json.loads(output.read_text())["suites"]["recall"]["cases"][0]
+    assert row["first_error"]["guardrail"] == "evidence_grounding_rate"

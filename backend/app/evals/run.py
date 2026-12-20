@@ -11,6 +11,7 @@ from uuid import uuid4
 
 from app.core.config import settings
 from app.evals.loader import GUARDRAILS, ROOT, load_dataset
+from app.evals.recall import evaluate as evaluate_recall
 from app.evals.search import evaluate as evaluate_search
 from app.evals.understand import evaluate
 from app.services.llm import (
@@ -45,15 +46,14 @@ def run(suite: str, provider: str, limit: int | None) -> dict:
         "embedding_dim": settings.embedding_dim,
         "suites": suites,
     }
-    if suite in ("all", "understand", "search"):
-        llm = FakeLLMProvider() if fake else OpenAICompatibleLLMProvider()
-        embedder = FakeEmbeddingProvider() if fake else OpenAICompatibleEmbeddingProvider()
-        if suite in ("all", "understand"):
-            suites["understand"] = evaluate(data.memories[:limit], llm, embedder)
-        if suite in ("all", "search"):
-            suites["search"] = evaluate_search(data.memories, data.queries[:limit], llm, embedder)
+    llm = FakeLLMProvider() if fake else OpenAICompatibleLLMProvider()
+    embedder = FakeEmbeddingProvider() if fake else OpenAICompatibleEmbeddingProvider()
+    if suite in ("all", "understand"):
+        suites["understand"] = evaluate(data.memories[:limit], llm, embedder)
+    if suite in ("all", "search"):
+        suites["search"] = evaluate_search(data.memories, data.queries[:limit], llm, embedder)
     if suite in ("all", "recall"):
-        suites["recall"] = {"status": "not_implemented", "count": len(data.scenarios)}
+        suites["recall"] = evaluate_recall(data.memories, data.scenarios[:limit], llm, embedder)
     return report
 
 
@@ -77,8 +77,19 @@ def _display(report: dict) -> None:
                 f"p50(ms)={s['latency_ms_p50']:.2f} p95(ms)={s['latency_ms_p95']:.2f}"
             )
             continue
-        if name != "understand":
-            print(f"{name:<14} {result['status']:<18} {result['count']:>5}")
+        if name == "recall":
+            s = result["summary"]
+            verdict = "PASS" if s["guardrails_passed"] else "FAIL"
+            print(
+                f"{name:<14} {result['status']:<18} {s['count']:>5} {verdict:>11} "
+                f"evidence_grounding_rate={s['evidence_grounding_rate']:.4f} "
+                f"forbidden_exclusion_rate={s['forbidden_exclusion_rate']:.4f} "
+                f"top3_hit_rate={s['top3_hit_rate']:.4f} "
+                f"p50(ms)={s['latency_ms_p50']:.2f} p95(ms)={s['latency_ms_p95']:.2f}"
+            )
+            for row in result["cases"]:
+                if failure := row["first_error"]:
+                    print(f"  {row['scenario_id']}  {failure['guardrail']}  {failure['reason']}")
             continue
         for label, s in [(name, result["summary"]), *result["by_split"].items()]:
             verdict = "PASS" if s["guardrails_passed"] else "FAIL"
@@ -98,7 +109,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--suite", choices=["all", "understand", "search", "recall"], default="all")
     parser.add_argument("--provider", choices=["fake", "openai"], default="fake")
     parser.add_argument(
-        "--limit", type=int, help="Run the first N understand cases or search queries"
+        "--limit", type=int, help="Run the first N cases, queries or scenarios per suite"
     )
     parser.add_argument("--output", type=Path)
     args = parser.parse_args(argv)
@@ -125,8 +136,13 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 2
     _display(report)
-    result = report["suites"].get("understand")
-    return 1 if result and not result["summary"]["guardrails_passed"] else 0
+    return int(
+        any(
+            not result["summary"]["guardrails_passed"]
+            for key, result in report["suites"].items()
+            if key in ("understand", "recall")
+        )
+    )
 
 
 if __name__ == "__main__":
