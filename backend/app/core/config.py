@@ -1,7 +1,12 @@
+import json
+import re
+from ipaddress import ip_address
 from pathlib import Path
+from typing import Annotated
+from urllib.parse import urlsplit
 
-from pydantic import Field, SecretStr
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import Field, SecretStr, field_validator
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 
 class Settings(BaseSettings):
@@ -10,6 +15,43 @@ class Settings(BaseSettings):
         extra="ignore",
         hide_input_in_errors=True,
     )
+    cors_allow_origins: Annotated[list[str], NoDecode] = [
+        "http://localhost:3000",
+        "http://127.0.0.1:3000",
+    ]
+
+    @field_validator("cors_allow_origins", mode="before")
+    @classmethod
+    def parse_origins(cls, value):
+        if isinstance(value, str):
+            value = json.loads(value) if value.lstrip().startswith("[") else value.split(",")
+        if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+            raise ValueError("Expected a list of origins")
+        return [v.strip() for v in value if v.strip()]
+
+    @field_validator("cors_allow_origins")
+    @classmethod
+    def validate_origins(cls, origins: list[str]) -> list[str]:
+        for origin in origins:
+            if re.fullmatch(r"chrome-extension://[a-p]{32}", origin):
+                continue
+            if not re.fullmatch(
+                r"https?://(?:[a-zA-Z0-9.-]+|\[[0-9a-fA-F:.]+\])(?::[0-9]+)?", origin
+            ):
+                raise ValueError("Expected an exact HTTP(S) or extension origin")
+            parts = urlsplit(origin)
+            host = parts.hostname or ""
+            if parts.port == 0 or len(host) > 253:
+                raise ValueError("Invalid port or hostname")
+            if ":" in host or re.fullmatch("[0-9.]+", host):
+                ip_address(host)
+            elif not all(
+                re.fullmatch("[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label)
+                for label in host.split(".")
+            ):
+                raise ValueError("Invalid hostname")
+        return origins
+
     database_url: SecretStr = SecretStr(
         "postgresql+psycopg://memory:memory_local@127.0.0.1:55432/memory"
     )
