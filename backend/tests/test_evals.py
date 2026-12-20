@@ -5,7 +5,7 @@ import pytest
 from sqlalchemy import text, update
 
 from app.core.db import engine
-from app.evals import understand
+from app.evals import metrics, understand
 from app.evals.loader import GUARDRAILS, ROOT, load_dataset
 from app.models import MemoryChunk, MemoryItem, RawCapture
 from app.services.llm import FakeEmbeddingProvider, FakeLLMProvider
@@ -215,3 +215,36 @@ def test_cases_isolated_after_failure(monkeypatch):
     assert "private input" not in json.dumps(result)
     assert result["summary"]["schema_valid_rate"] == 0.5
     assert result["cases"][1]["first_error"] is None
+
+
+def test_search_metrics():
+    expected = ["a", "b"]
+    ranked = ["x", "a", "a", "b"]
+    assert metrics.recall_at_k(expected, ranked, 3) == 0.5
+    assert metrics.recall_at_k(expected, ranked) == 1
+    assert metrics.mrr_at_k(expected, ranked) == 0.5
+    for metric in (metrics.recall_at_k, metrics.mrr_at_k):
+        assert metric(expected, ranked, 1) == 0
+        assert metric(expected, []) == 0
+        assert metric([], []) == 0
+        assert metric(expected, ranked, 0) == 0
+    assert metrics.negative_rejection_rate([]) == 1
+    assert metrics.negative_rejection_rate(["x"]) == 0
+    assert metrics.negative_rejection_rate(["x"], [0.19], 0.2) == 1
+    assert metrics.negative_rejection_rate(["x", "y"], [0.1, 0.2], 0.2) == 0
+    with pytest.raises(ValueError):
+        metrics.negative_rejection_rate(["x"], [], 0.2)
+
+
+def test_recall_metrics():
+    assert metrics.evidence_grounding_rate(["a", "b"], ["b"]) == 1
+    assert metrics.evidence_grounding_rate(["a"], ["a", "invented"]) == 0
+    assert metrics.evidence_grounding_rate([], []) == 1
+    assert metrics.forbidden_exclusion_rate(["archived"], ["a", "b", "archived"]) == 0
+    assert metrics.forbidden_exclusion_rate(["snoozed"], ["a", "b", "c", "snoozed"]) == 1
+    assert metrics.forbidden_exclusion_rate(["a"], []) == 1
+    assert metrics.top3_hit_rate(["a", "b"], ["x", "b"]) == 1
+    assert metrics.top3_hit_rate(["a"], ["x", "b", "c", "a"]) == 0
+    assert metrics.top3_hit_rate([], []) == 1
+    assert metrics.top3_hit_rate([], ["x"]) == 0
+    assert metrics.top3_hit_rate(["x"], []) == 0
