@@ -15,6 +15,14 @@ def test_migration(db):
         "ingestion_jobs",
     }
     assert db.scalar(text("SELECT extversion FROM pg_extension WHERE extname = 'vector'"))
+    assert (
+        db.scalar(
+            text(
+                "SELECT extnamespace::regnamespace::text FROM pg_extension WHERE extname = 'vector'"
+            )
+        )
+        == "public"
+    )
     columns = dict(
         db.execute(
             text("""

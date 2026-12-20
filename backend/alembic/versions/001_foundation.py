@@ -12,7 +12,7 @@ down_revision = None
 
 
 def upgrade() -> None:
-    op.execute("CREATE EXTENSION IF NOT EXISTS vector;")
+    op.execute("CREATE EXTENSION IF NOT EXISTS vector SCHEMA public;")
     op.create_table(
         "raw_captures",
         sa.Column("id", sa.Uuid(), nullable=False),
