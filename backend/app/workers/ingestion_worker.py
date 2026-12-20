@@ -89,6 +89,14 @@ def process_next_job(
         session.commit()
         return False
     memory = session.get_one(MemoryItem, job.memory_id, populate_existing=True)
+    if job.status == "running":
+        job.attempts += 1
+        if job.attempts >= job.max_attempts:
+            job.last_error = "worker: lease expired"
+            job.status = memory.processing_status = "failed"
+            session.commit()
+            return True
+
     raw_content = session.get_one(RawCapture, memory.raw_capture_id).raw_content
     title, intent = memory.title, memory.user_intent
     job.status = "running"

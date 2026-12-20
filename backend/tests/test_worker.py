@@ -221,6 +221,38 @@ def test_stale_lease_cannot_overwrite_new_claim(captured, session, test_engine, 
             llm.understand_memory.side_effect = replacement
             assert process_next_job(session, llm, EMBED)
             assert observed == ["running", None]
+            assert job.attempts == 1
             assert session.get(MemoryItem, captured).ai_summary == "replacement"
         finally:
             finish.set()
+
+
+def test_expired_lease_at_limit_skips_models_and_allows_retry(captured, session, client):
+    from datetime import timedelta
+    from unittest.mock import Mock
+
+    job = session.scalar(select(IngestionJob))
+    job.status = "running"
+    job.attempts, job.max_attempts = 1, 2
+    job.updated_at = func.clock_timestamp() - timedelta(minutes=6)
+    session.get(MemoryItem, captured).processing_status = "processing"
+    session.commit()
+
+    llm, embedder = Mock(wraps=LLM), Mock(wraps=EMBED)
+    assert process_next_job(session, llm, embedder)
+    assert job.attempts == job.max_attempts
+    assert job.last_error == "worker: lease expired"
+    assert job.status == session.get(MemoryItem, captured).processing_status == "failed"
+    assert not process_next_job(session, llm, embedder)
+    llm.understand_memory.assert_not_called()
+    embedder.embed_texts.assert_not_called()
+
+    url = f"/api/v1/memories/{captured}"
+    retry = client.post(url + "/retry")
+    assert retry.status_code == 202
+    assert retry.json()["job_id"] != str(job.id)
+    assert process_next_job(session, LLM, EMBED)
+    detail = client.get(url).json()
+    assert detail["processing_status"] == "ready"
+    assert detail["ingestion_job"]["status"] == "succeeded"
+    assert job.status == "failed"
