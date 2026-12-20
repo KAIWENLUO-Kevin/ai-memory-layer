@@ -8,12 +8,14 @@ from app.models import IngestionJob, MemoryItem, RawCapture
 from app.schemas.capture import CaptureInput, CaptureResult
 
 
-def latest_job(session: Session, memory_id: UUID) -> IngestionJob | None:
+def latest_job(
+    session: Session, memory_id: UUID, job_type: str | None = "understand"
+) -> IngestionJob | None:
+    query = select(IngestionJob).where(IngestionJob.memory_id == memory_id)
+    if job_type is not None:
+        query = query.where(IngestionJob.job_type == job_type)
     return session.scalar(
-        select(IngestionJob)
-        .where(IngestionJob.memory_id == memory_id)
-        .order_by(IngestionJob.created_at.desc(), IngestionJob.id.desc())
-        .limit(1)
+        query.order_by(IngestionJob.created_at.desc(), IngestionJob.id.desc()).limit(1)
     )
 
 
