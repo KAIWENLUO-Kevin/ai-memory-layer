@@ -71,3 +71,29 @@ it("redacts server validation errors", async () => {
     detail: expect.not.stringContaining("private"),
   });
 });
+
+it.each([
+  ["health", 10000],
+  ["daily", 30000],
+] as const)("applies the %s timeout", async (name, delay) => {
+  vi.useFakeTimers();
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(
+      (_, opts) =>
+        new Promise((_, reject) =>
+          opts.signal.addEventListener("abort", () =>
+            reject(new Error("private")),
+          ),
+        ),
+    ),
+  );
+  const result = expect(api[name]()).rejects.toMatchObject({
+    isTimeout: true,
+    isNetworkError: false,
+  });
+  await vi.advanceTimersByTimeAsync(delay - 1);
+  expect(vi.getTimerCount()).toBe(1);
+  await vi.advanceTimersByTimeAsync(1);
+  await result;
+});

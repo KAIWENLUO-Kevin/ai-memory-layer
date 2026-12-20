@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <title>保存到拾忆</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <header>
+      <img width="24" height="24" alt="" src="../icons/48.png" />拾忆
+      <small>Alt + S</small>
+    </header>
+    <h1 id="title">正在读取网页…</h1>
+    <p id="info"></p>
+    <label for="intent">我为什么存它？（可选）</label>
+    <textarea
+      rows="3"
+      id="intent"
+      maxlength="2000"
+      placeholder="写下一句，以后再读时提醒自己"
+    ></textarea>
+    <button id="save" disabled>一键保存 · ⌘ / Ctrl + Enter</button>
+    <p role="status" id="status"></p>
+    <a id="detail" hidden target="_blank" rel="noopener noreferrer"
+      >查看详情 →</a
+    >
+    <details>
+      <summary>本机设置</summary>
+      <label
+        >本地 API<select id="api">
+          <option>http://127.0.0.1:8000</option>
+          <option>http://localhost:8000</option>
+        </select></label
+      >
+      <label
+        >阅读页<select id="web">
+          <option>http://localhost:3000</option>
+          <option>http://127.0.0.1:3000</option>
+        </select></label
+      >
+    </details>
+    <p>
+      仅保存本次选区或正文、标题、清洗后的网址及意图。若配置外部模型，内容会发送至该服务商。请勿收藏敏感页面。
+    </p>
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>
