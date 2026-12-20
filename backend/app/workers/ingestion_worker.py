@@ -3,7 +3,7 @@ import re
 import time
 from datetime import timedelta
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import and_, delete, func, or_, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -12,6 +12,7 @@ from app.core.db import SessionLocal
 from app.models import IngestionJob, MemoryChunk, MemoryItem, RawCapture
 from app.services.llm import (
     EmbeddingProvider,
+    EmbeddingResult,
     FakeEmbeddingProvider,
     FakeLLMProvider,
     LLMProvider,
@@ -20,6 +21,7 @@ from app.services.llm import (
 )
 
 CHUNK_SIZE = 1000
+LEASE_TIMEOUT = timedelta(minutes=5)
 logger = logging.getLogger(__name__)
 
 
@@ -29,20 +31,24 @@ def clean_text(raw: str) -> str:
 
 
 def split_chunks(content: str) -> list[str]:
-    return [
-        paragraph[i : i + CHUNK_SIZE]
-        for paragraph in content.split("\n\n")
-        for i in range(0, len(paragraph), CHUNK_SIZE)
-        if paragraph[i : i + CHUNK_SIZE].strip()
-    ]
+    chunks: list[str] = []
+    for paragraph in content.split("\n\n"):
+        if not paragraph.strip():
+            continue
+        if chunks and len(chunks[-1]) + 2 + len(paragraph) <= CHUNK_SIZE:
+            chunks[-1] += "\n\n" + paragraph
+            continue
+        for start in range(0, len(paragraph), CHUNK_SIZE):
+            part = paragraph[start : start + CHUNK_SIZE]
+            if part.strip():
+                chunks.append(part)
+    return chunks
 
 
-def write_chunks(session: Session, memory: MemoryItem, provider: EmbeddingProvider) -> None:
+def write_chunks(
+    session: Session, memory: MemoryItem, texts: list[str], result: EmbeddingResult
+) -> None:
     session.execute(delete(MemoryChunk).where(MemoryChunk.memory_id == memory.id))
-    texts = split_chunks(memory.cleaned_markdown)
-    result = provider.embed_texts(texts)
-    if result.dim != settings.embedding_dim:
-        raise ValueError("Embedding dimension does not match database")
     for index, (text, vector) in enumerate(zip(texts, result.vectors, strict=True)):
         session.add(
             MemoryChunk(
@@ -61,12 +67,18 @@ def process_next_job(
     session: Session, llm_provider: LLMProvider, embedding_provider: EmbeddingProvider
 ) -> bool:
     """Consume at most one job and commit the dedicated worker session."""
+    # Claim and copy the inputs before commit expires the ORM instances.
+    now = func.statement_timestamp()
     job = session.scalar(
         select(IngestionJob)
         .where(
             IngestionJob.job_type == "understand",
-            IngestionJob.status == "queued",
-            IngestionJob.run_after <= func.statement_timestamp(),
+            or_(
+                and_(IngestionJob.status == "queued", IngestionJob.run_after <= now),
+                and_(
+                    IngestionJob.status == "running", IngestionJob.updated_at <= now - LEASE_TIMEOUT
+                ),
+            ),
         )
         .order_by(IngestionJob.run_after, IngestionJob.created_at, IngestionJob.id)
         .with_for_update(skip_locked=True)
@@ -77,47 +89,73 @@ def process_next_job(
         session.commit()
         return False
     memory = session.get_one(MemoryItem, job.memory_id, populate_existing=True)
+    raw_content = session.get_one(RawCapture, memory.raw_capture_id).raw_content
+    title, intent = memory.title, memory.user_intent
     job.status = "running"
+    job.updated_at = func.clock_timestamp()
     memory.processing_status = "processing"
-    stage = "cleaning"
-    try:
-        # Keep the claim lock until commit. A crash rolls back to queued.
-        # A savepoint also undoes partially written AI fields and chunks on failure.
-        with session.begin_nested():
-            raw = session.get_one(RawCapture, memory.raw_capture_id)
-            memory.cleaned_markdown = clean_text(raw.raw_content)
-            stage = "understanding"
-            result = llm_provider.understand_memory(
-                memory.title, memory.cleaned_markdown, memory.user_intent
-            )
-            memory.ai_summary = result.summary
-            memory.ai_key_points = result.key_points
-            memory.ai_inferred_use_case = result.inferred_use_case
-            memory.tags = result.tags
-            stage = "embedding"
-            write_chunks(session, memory, embedding_provider)
-            stage = "storage"
-            session.flush()
-    except Exception as error:  # noqa: BLE001 - provider errors must enter bounded retry
-        # Third-party exceptions can contain request bodies, keys and database values.
-        category = "operation"
-        if isinstance(error, SQLAlchemyError):
-            category = "database"
-        elif isinstance(error, ValueError):
-            category = "invalid output"
-        job.last_error = f"{stage}: {category} failed"
-        job.attempts += 1
-        if job.attempts < job.max_attempts:
-            job.status = "queued"
-            memory.processing_status = "pending"
-            job.run_after = func.clock_timestamp() + timedelta(seconds=2 ** (job.attempts - 1))
-        else:
-            job.status = memory.processing_status = "failed"
-    else:
-        job.status = "succeeded"
-        job.last_error = None
-        memory.processing_status = "ready"
+    session.flush()
+    job_id, claimed_at = job.id, job.updated_at
     session.commit()
+
+    # Both providers run without a transaction or checked-out connection.
+    stage = "cleaning"
+    failure = None
+    try:
+        cleaned = clean_text(raw_content)
+        stage = "understanding"
+        result = llm_provider.understand_memory(
+            title, cleaned[: settings.llm_max_content_chars], intent
+        )
+        stage = "embedding"
+        texts = split_chunks(cleaned)
+        embeddings = embedding_provider.embed_texts(texts)
+        if embeddings.dim != settings.embedding_dim or len(embeddings.vectors) != len(texts):
+            raise ValueError("Invalid embedding dimensions or count")
+    except Exception as error:  # noqa: BLE001 - provider errors must enter bounded retry
+        # Third-party exceptions can include private text and credentials.
+        category = "invalid output" if isinstance(error, ValueError) else "operation"
+        failure = f"{stage}: {category} failed"
+
+    # Recheck ownership under lock. A newer claim invalidates both success and failure.
+    with session.begin():
+        job = session.scalar(
+            select(IngestionJob)
+            .where(
+                IngestionJob.id == job_id,
+                IngestionJob.status == "running",
+                IngestionJob.updated_at == claimed_at,
+            )
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if job is None:
+            return True
+        memory = session.get_one(MemoryItem, job.memory_id, populate_existing=True)
+        if failure is None:
+            try:
+                with session.begin_nested():
+                    memory.cleaned_markdown = cleaned
+                    memory.ai_summary = result.summary
+                    memory.ai_key_points = result.key_points
+                    memory.ai_inferred_use_case = result.inferred_use_case
+                    memory.tags = result.tags
+                    write_chunks(session, memory, texts, embeddings)
+            except SQLAlchemyError:
+                failure = "storage: database failed"
+
+        job.last_error = failure
+        if failure is None:
+            job.status = "succeeded"
+            memory.processing_status = "ready"
+        else:
+            job.attempts += 1
+            if job.attempts < job.max_attempts:
+                job.status = "queued"
+                memory.processing_status = "pending"
+                job.run_after = func.clock_timestamp() + timedelta(seconds=2 ** (job.attempts - 1))
+            else:
+                job.status = memory.processing_status = "failed"
     return True
 
 

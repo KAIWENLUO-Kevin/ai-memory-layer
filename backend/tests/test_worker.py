@@ -125,3 +125,102 @@ def test_failed_chunk_insert_restores_old_chunks(captured, session):
     assert job.status == "queued" and job.attempts == 1
     assert job.last_error == "storage: database failed"
     assert set(session.scalars(select(MemoryChunk.id))) == old_ids
+
+
+def test_context_limit_and_short_paragraphs(captured, session, monkeypatch):
+    from unittest.mock import Mock
+
+    from app.workers.ingestion_worker import split_chunks
+
+    monkeypatch.setattr(settings, "llm_max_content_chars", 7)
+    llm = Mock(wraps=LLM)
+    assert process_next_job(session, llm, EMBED)
+    llm.understand_memory.assert_called_once_with("Title", "alpha b", INTENT)
+    assert session.scalar(select(RawCapture.raw_content)) == BODY
+    assert (
+        session.get(MemoryItem, captured).cleaned_markdown
+        == "alpha beta\n\n" + ("xyz " * 620).strip()
+    )
+    short = "a\n\nb\n\n" + "c" * 994
+    assert split_chunks(short + "\n\nd") == [short, "d"]
+
+
+@pytest.mark.parametrize("stage", ["llm", "embedding"])
+def test_model_calls_leave_rows_unlocked(captured, session, client, test_engine, stage):
+    from unittest.mock import Mock
+
+    # Reprocess with existing chunks so both tables have rows to lock.
+    assert process_next_job(session, LLM, EMBED)
+    session.scalar(select(IngestionJob)).status = "queued"
+    session.commit()
+    observations = []
+
+    def probe(*args):
+        observations.append(session.in_transaction())
+        with Session(test_engine) as other:
+            for model in (MemoryItem, MemoryChunk):
+                assert other.scalar(select(model).with_for_update(nowait=True))
+        url = f"/api/v1/memories/{captured}"
+        detail = client.get(url).json()
+        observations.extend([detail["processing_status"], detail["ingestion_job"]["status"]])
+        repeat = client.post(
+            "/api/v1/captures", json={"source_type": "web_note", "raw_content": BODY}
+        )
+        observations.extend([repeat.status_code, client.post(url + "/retry").status_code])
+        return LLM.understand_memory(*args) if stage == "llm" else EMBED.embed_texts(*args)
+
+    llm, embedder = Mock(wraps=LLM), Mock(wraps=EMBED)
+    method = llm.understand_memory if stage == "llm" else embedder.embed_texts
+    method.side_effect = probe
+    assert process_next_job(session, llm, embedder)
+    assert observations == [False, "processing", "running", 200, 409]
+    assert session.get(MemoryItem, captured).processing_status == "ready"
+
+
+@pytest.mark.parametrize("old_fails", [False, True])
+def test_stale_lease_cannot_overwrite_new_claim(captured, session, test_engine, old_fails):
+    from concurrent.futures import ThreadPoolExecutor
+    from datetime import timedelta
+    from threading import Event
+    from unittest.mock import Mock
+
+    started, finish = Event(), Event()
+
+    def delayed(title, content, intent):
+        started.set()
+        assert finish.wait(10)
+        if old_fails:
+            raise RuntimeError("late failure")
+        return LLM.understand_memory(title, content, intent)
+
+    def old_worker():
+        with Session(test_engine) as old:
+            llm = Mock()
+            llm.understand_memory.side_effect = delayed
+            return process_next_job(old, llm, EMBED)
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        old_job = pool.submit(old_worker)
+        try:
+            assert started.wait(5)
+            assert not process_next_job(session, LLM, EMBED)
+            job = session.scalar(select(IngestionJob).with_for_update(nowait=True))
+            job.updated_at = func.clock_timestamp() - timedelta(minutes=6)
+            session.commit()
+            observed = []
+
+            def replacement(title, content, intent):
+                finish.set()
+                assert old_job.result(timeout=5)
+                with Session(test_engine) as observer:
+                    observed.append(observer.scalar(select(IngestionJob.status)))
+                    observed.append(observer.scalar(select(MemoryChunk.id)))
+                return LLM.understand_memory(title, "replacement", intent)
+
+            llm = Mock()
+            llm.understand_memory.side_effect = replacement
+            assert process_next_job(session, llm, EMBED)
+            assert observed == ["running", None]
+            assert session.get(MemoryItem, captured).ai_summary == "replacement"
+        finally:
+            finish.set()
