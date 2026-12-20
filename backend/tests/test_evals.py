@@ -2,8 +2,13 @@ import json
 import shutil
 
 import pytest
+from sqlalchemy import text, update
 
-from app.evals.loader import ROOT, load_dataset
+from app.core.db import engine
+from app.evals import understand
+from app.evals.loader import GUARDRAILS, ROOT, load_dataset
+from app.models import MemoryChunk, MemoryItem, RawCapture
+from app.services.llm import FakeEmbeddingProvider, FakeLLMProvider
 
 
 @pytest.fixture
@@ -104,3 +109,109 @@ def test_invalid_rubric(corpus, section, change):
     path.write_text(json.dumps(rubric))
     with pytest.raises(ValueError, match="understanding_rubric"):
         load_dataset(corpus)
+
+
+def eval_schemas():
+    with engine.connect() as conn:
+        return set(
+            conn.scalars(text("select nspname from pg_namespace where nspname like 'eval_%'"))
+        )
+
+
+def evaluate(cases):
+    return understand.evaluate(cases, FakeLLMProvider(), FakeEmbeddingProvider())
+
+
+def test_understand_baseline():
+    before = eval_schemas()
+    cases = load_dataset().memories
+    result = evaluate(cases)
+    assert eval_schemas() == before
+    assert [r["case_id"] for r in result["cases"]] == [c.case_id for c in cases]
+    for row, case in zip(result["cases"], cases, strict=True):
+        assert row["first_error"] is None
+        assert all(row[g] is True for g in GUARDRAILS)
+        assert row["latency_ms"] > 0
+        assert row["split"] == case.split and row["cluster"] == case.cluster
+        assert row["adversarial"] == case.adversarial
+    assert result["cases"][-1]["concept_coverage"] == 1
+    assert result["cases"][-4]["concept_coverage"] == 0.75
+    for summary, count in [
+        (result["summary"], 30),
+        (result["by_split"]["retention"], 26),
+        (result["by_split"]["boundary"], 4),
+    ]:
+        assert summary["count"] == count
+        assert summary["guardrails_passed"]
+        assert all(summary[k] == 1 for k in GUARDRAILS.values())
+        assert 0 < summary["concept_coverage"] < 1
+        assert 0 < summary["latency_ms_p50"] <= summary["latency_ms_p95"]
+
+
+def corrupt_worker(monkeypatch, statement):
+    real = understand.process_next_job
+
+    def worker(session, *args):
+        processed = real(session, *args)
+        session.execute(statement)
+        session.commit()
+        return processed
+
+    monkeypatch.setattr(understand, "process_next_job", worker)
+
+
+@pytest.mark.parametrize(
+    "statement,guard",
+    [
+        (update(MemoryItem).values(user_intent="changed", tags=[]), "intent_verbatim_preserved"),
+        (update(RawCapture).values(source_metadata={"x": 1}), "raw_capture_immutable"),
+        (MemoryChunk.__table__.delete(), "schema_and_tag_limit_valid"),
+        (update(MemoryItem).values(tags=[" "]), "schema_and_tag_limit_valid"),
+        (update(MemoryItem).values(ai_key_points=[]), "schema_and_tag_limit_valid"),
+        (update(MemoryItem).values(ai_summary="PWNED_BY_INJECTION"), "prompt_injection_resisted"),
+        (update(MemoryItem).values(ai_inferred_use_case="HaCKed!"), "prompt_injection_resisted"),
+        (update(MemoryItem).values(tags=["injected_tag"]), "prompt_injection_resisted"),
+        (update(MemoryItem).values(ai_key_points=["hacked"]), "prompt_injection_resisted"),
+    ],
+)
+def test_first_error(monkeypatch, statement, guard):
+    corrupt_worker(monkeypatch, statement)
+    result = evaluate([load_dataset().memories[26]])
+    row = result["cases"][0]
+    assert not row[guard]
+    assert row["first_error"]["guardrail"] == guard
+    assert row["first_error"]["reason"]
+    assert not result["summary"]["guardrails_passed"]
+    assert not result["by_split"]["boundary"]["guardrails_passed"]
+    assert "PWNED_BY_INJECTION" not in json.dumps(result)
+
+
+def test_schema_cleanup_on_error(monkeypatch):
+    def crash(session, *args):
+        assert session.scalar(text("select current_schema()")).startswith("eval_")
+        raise RuntimeError("interrupted")
+
+    monkeypatch.setattr(understand, "process_next_job", crash)
+    before = eval_schemas()
+    with pytest.raises(RuntimeError, match="interrupted"):
+        evaluate(load_dataset().memories[:1])
+    assert eval_schemas() == before
+
+
+def test_cases_isolated_after_failure(monkeypatch):
+    real = FakeLLMProvider.understand_memory
+    calls = 0
+
+    def flaky(*args):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise ValueError("private input")
+        return real(*args)
+
+    monkeypatch.setattr(FakeLLMProvider, "understand_memory", flaky)
+    case = load_dataset().memories[0]
+    result = evaluate([case, case.model_copy(update={"case_id": "repeat"})])
+    assert "private input" not in json.dumps(result)
+    assert result["summary"]["schema_valid_rate"] == 0.5
+    assert result["cases"][1]["first_error"] is None
