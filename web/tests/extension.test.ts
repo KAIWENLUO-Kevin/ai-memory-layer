@@ -198,3 +198,46 @@ it("keeps the channel open until SAVE_CAPTURE resolves and redacts failures", as
   await vi.waitFor(() => expect(reply).toHaveBeenCalledOnce());
   expect(reply.mock.calls[0][0].error).not.toContain("sensitive");
 });
+
+it.each(["false", "FALSE"])(
+  "keeps read-only article roots with contenteditable=%s",
+  (value) => {
+    document.body.insertAdjacentHTML(
+      "beforeend",
+      '<article contenteditable="' +
+        value +
+        '">只读正文</article><main>其他正文</main>',
+    );
+    expect(extract()?.raw_content).toBe("只读正文");
+  },
+);
+it("keeps read-only paragraphs but excludes editable blocks and their descendants", () => {
+  document.body.insertAdjacentHTML(
+    "beforeend",
+    `<article><p contenteditable="false">只读段落</p>
+    <div contenteditable="">空值编辑区</div>
+    <div contenteditable="true"><span contenteditable="false">编辑区内的只读块</span></div>
+    <div contenteditable="plaintext-only">纯文本编辑区</div>
+    <div hidden>隐藏</div><form>表单<input type="password" value="secret"></form></article>`,
+  );
+  expect(extract()?.raw_content).toBe("只读段落");
+  window.getSelection()!.selectAllChildren(document.querySelector("span")!);
+  expect(extract()).toMatchObject({
+    raw_content: "只读段落",
+    metadata: { capture_mode: "article" },
+  });
+});
+it("uses only the selected substring in a read-only region", () => {
+  document.body.insertAdjacentHTML(
+    "beforeend",
+    '<article>无关正文</article><p contenteditable="FALSE">之前选中文字之后</p>',
+  );
+  const node = document.querySelector("p")!.firstChild!;
+  const range = document.createRange();
+  range.setStart(node, 2);
+  range.setEnd(node, 6);
+  window.getSelection()!.addRange(range);
+  const capture = extract();
+  expect(capture?.metadata.capture_mode).toBe("selection");
+  expect(capture?.raw_content).toBe("选中文字");
+});

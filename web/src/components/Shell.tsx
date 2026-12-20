@@ -5,11 +5,23 @@ import {
   QueryClientProvider,
   useQuery,
 } from "@tanstack/react-query";
-import { useState } from "react";
-import { Layers2, Inbox, Search, Sun } from "lucide-react";
+import { createContext, useContext, useState } from "react";
+import { Layers2, Inbox, Plus, Search, Sun } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { api } from "@/lib/api";
+
+const OpenCapture = createContext<(() => void) | undefined>(undefined);
+
+export function FirstCaptureButton() {
+  const open = useContext(OpenCapture);
+  return (
+    <button className="primary" onClick={open}>
+      <Plus size={17} />
+      立即录入第一条记忆
+    </button>
+  );
+}
 
 function Health() {
   const health = useQuery({
@@ -46,6 +58,8 @@ export default function Shell({ children }: { children: React.ReactNode }) {
       }),
   );
   const path = usePathname();
+  const [captureOpen, setCaptureOpen] = useState(false);
+  const openCapture = () => setCaptureOpen(true);
   return (
     <QueryClientProvider client={client}>
       <header className="border-b border-rule">
@@ -75,13 +89,22 @@ export default function Shell({ children }: { children: React.ReactNode }) {
               </Link>
             ))}
           </nav>
-          <QuickCaptureModal />
+          <button className="primary" onClick={openCapture}>
+            <Plus size={17} />
+            快速录入
+          </button>
           <Health />
         </div>
       </header>
       <main className="mx-auto max-w-6xl space-y-7 px-5 pt-10 pb-24 sm:pt-14">
-        {children}
+        <OpenCapture.Provider value={openCapture}>
+          {children}
+        </OpenCapture.Provider>
       </main>
+      <QuickCaptureModal
+        opened={captureOpen}
+        onClose={() => setCaptureOpen(false)}
+      />
     </QueryClientProvider>
   );
 }

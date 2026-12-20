@@ -2,37 +2,27 @@
 import { useRef, useState, useEffect } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
-import { Plus, X } from "lucide-react";
+import { X } from "lucide-react";
 import { api } from "@/lib/api";
 
 const tabs = { web_note: "闪记", web_url: "网页链接", file_import: "导入文件" };
 type Mode = keyof typeof tabs;
 
 export default function QuickCaptureModal({
-  first = false,
+  opened,
+  onClose,
 }: {
-  first?: boolean;
+  opened: boolean;
+  onClose: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const [opened, setOpen] = useState(false);
   useEffect(() => {
     if (opened) dialog.current?.showModal();
   }, [opened]);
   return (
-    <>
-      <button
-        className="primary"
-        onClick={() => {
-          setOpen(true);
-        }}
-      >
-        <Plus size={17} />
-        {first ? "立即录入第一条记忆" : "快速录入"}
-      </button>
-      <dialog ref={dialog} aria-label="快速录入" onClose={() => setOpen(false)}>
-        {opened && <Capture close={() => dialog.current?.close()} />}
-      </dialog>
-    </>
+    <dialog ref={dialog} aria-label="快速录入" onClose={onClose}>
+      {opened && <Capture close={() => dialog.current?.close()} />}
+    </dialog>
   );
 }
 function Capture({ close }: { close: () => void }) {

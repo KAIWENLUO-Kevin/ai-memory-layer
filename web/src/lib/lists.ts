@@ -47,12 +47,15 @@ export async function loadPage({
   }
   const groups = await Promise.all([prefix("pending"), prefix("processing")]);
   const merged = [...new Map(groups.flat().map((m) => [m.id, m])).values()];
-  const stamp = (m: MemoryView) =>
-    m.created_at.replace(/(Z|\+00:00)$/, "").padEnd(26, "0");
+  const stamp = (m: MemoryView) => {
+    const [sec, frac = ""] = m.created_at
+      .replace(/(Z|\+00:00)$/, "")
+      .split(".");
+    return `${sec}.${frac.padEnd(6, "0")}`;
+  };
+  const descending = (a: string, b: string) => (b > a ? 1 : b < a ? -1 : 0);
   return merged
-    .sort(
-      (a, b) => stamp(b).localeCompare(stamp(a)) || b.id.localeCompare(a.id),
-    )
+    .sort((a, b) => descending(stamp(a), stamp(b)) || descending(a.id, b.id))
     .slice(offset, needed);
 }
 

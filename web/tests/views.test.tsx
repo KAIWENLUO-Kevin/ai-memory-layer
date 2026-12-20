@@ -252,3 +252,33 @@ it("handles unavailable embeddings without clearing search criteria", async () =
   );
   expect(screen.getByLabelText("搜索记忆")).toHaveValue("pgvector");
 });
+
+it("switches UTC keys on a click before the midnight timer fires", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-01-01T23:59:50Z"));
+  const requests: string[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) => {
+      if (!url.includes("/recall/daily")) return response([item]);
+      requests.push(new URL(url).search);
+      return response(daily);
+    }),
+  );
+  const { client } = mount(<Home />);
+  await act(() => vi.advanceTimersByTimeAsync(10));
+  const key = ["recall", "daily"];
+  expect(client.getQueryState([...key, "2026-01-01"])?.status).toBe("success");
+  const button = screen.getByText("换一批");
+  expect(button).toBeEnabled();
+  expect(requests).toEqual(["?limit=3"]);
+
+  vi.setSystemTime(new Date("2026-01-02T00:00:05Z"));
+  expect(client.getQueryState([...key, "2026-01-02"])).toBeUndefined();
+  fireEvent.click(button);
+  await act(() => vi.advanceTimersByTimeAsync(10));
+  expect(client.getQueryState([...key, "2026-01-02"])?.status).toBe("success");
+  expect(requests).toEqual(["?limit=3", "?limit=3"]);
+  await act(() => vi.advanceTimersByTimeAsync(11000));
+  expect(requests).toHaveLength(2);
+});

@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { MemoryRow, State, statuses } from "@/components/Memory";
-import QuickCaptureModal from "@/components/QuickCaptureModal";
+import { FirstCaptureButton } from "@/components/Shell";
 import { useList, type Filters } from "@/lib/lists";
 
 export default function Inbox() {
@@ -78,7 +78,7 @@ export default function Inbox() {
                 {consumption ? "待消化收件箱已清空" : "还没有记忆"}，可以用
                 Chrome 插件收藏网页。
               </p>
-              <QuickCaptureModal first />
+              <FirstCaptureButton />
             </>
           )}
         </State>

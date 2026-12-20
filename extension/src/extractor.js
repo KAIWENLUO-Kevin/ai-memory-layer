@@ -32,7 +32,7 @@ export function cleanUrl(source) {
 // Chrome serializes this function by value. Keep injected code self-contained.
 export function extract() {
   const excluded =
-    'script,style,noscript,svg,nav,footer,aside,iframe,input,textarea,select,form,button,[hidden],[aria-hidden="true" i],[contenteditable],template';
+    'script,style,noscript,svg,nav,footer,aside,iframe,input,textarea,select,form,button,[hidden],[aria-hidden="true" i],[contenteditable]:not([contenteditable="false" i]),template';
   /** @param {Element} element */
   function blocked(element) {
     const style = getComputedStyle(element);

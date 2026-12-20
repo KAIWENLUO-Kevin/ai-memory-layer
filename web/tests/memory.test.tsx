@@ -241,3 +241,58 @@ it("redacts unknown job errors and refreshes after retry", async () => {
   fireEvent.click(screen.getByText("重试处理"));
   expect(await screen.findByText("已就绪")).toBeVisible();
 });
+
+it("orders mixed UTC precision by microsecond and descending UUID across busy pages", async () => {
+  const stream = (
+    processing_status: "pending" | "processing",
+    times: [string, string][],
+  ) =>
+    times.map(([suffix, time]): MemoryView => ({
+      ...row,
+      id: "00000000-0000-4000-8000-00000000000" + suffix,
+      created_at: "2026-01-01T12:00:00" + time,
+      processing_status,
+      consumption_status: "inbox",
+      raw_capture_id: row.id,
+      updated_at: row.created_at,
+      canonical_url: null,
+      user_intent: null,
+      ai_key_points: null,
+      resurface_score: 0,
+      next_review_at: null,
+      last_interacted_at: null,
+    }));
+  const pending = stream("pending", [
+    ["a", ".5Z"],
+    ["1", ".000002Z"],
+    ["f", "Z"],
+  ]);
+  const processing = stream("processing", [
+    ["b", ".500000Z"],
+    ["9", ".500000+00:00"],
+    ["e", ".000001Z"],
+    ["2", ".000000+00:00"],
+  ]);
+  vi.spyOn(api, "list").mockImplementation(async (p) => {
+    const rows =
+      p.get("processing_status") === "pending" ? pending : processing;
+    const offset = Number(p.get("offset"));
+    return rows.slice(offset, offset + Number(p.get("limit")));
+  });
+  const page = async (offset: number, limit: number) =>
+    (await loadPage({ processing: "busy", offset, limit })).map((m) =>
+      m.id.slice(-1),
+    );
+  expect(await page(0, 7)).toEqual(["b", "a", "9", "1", "e", "f", "2"]);
+  // The extra element probes whether the following page exists.
+  const first = await page(0, 2),
+    second = await page(2, 2),
+    third = await page(4, 2),
+    last = await page(6, 2);
+  expect([first, second, third, last]).toEqual([
+    ["b", "a", "9"],
+    ["9", "1", "e"],
+    ["e", "f", "2"],
+    ["2"],
+  ]);
+});

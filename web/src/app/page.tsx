@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, RefreshCw, BookMarked, Sun, Link2 } from "lucide-react";
 import { api } from "@/lib/api";
@@ -14,27 +14,27 @@ import {
   Meta,
 } from "@/components/Memory";
 import { FeedbackBar } from "@/components/FeedbackBar";
-import QuickCaptureModal from "@/components/QuickCaptureModal";
+import { FirstCaptureButton } from "@/components/Shell";
 
 const utcDay = () => new Date().toISOString().slice(0, 10);
 function useDay() {
   const [day, set] = useState(utcDay);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const sync = useCallback(function sync() {
+    clearTimeout(timer.current);
+    const now = Date.now();
+    set(utcDay());
+    timer.current = setTimeout(sync, 86400000 - (now % 86400000));
+  }, []);
   useEffect(() => {
-    let timer: ReturnType<typeof setTimeout>;
-    const sync = () => {
-      clearTimeout(timer);
-      const now = Date.now();
-      set(utcDay());
-      timer = setTimeout(sync, 86400000 - (now % 86400000));
-    };
     sync();
     document.addEventListener("visibilitychange", sync);
     return () => {
-      clearTimeout(timer);
+      clearTimeout(timer.current);
       document.removeEventListener("visibilitychange", sync);
     };
-  }, []);
-  return day;
+  }, [sync]);
+  return { day, sync };
 }
 function RecallReason({ item }: { item: RecallCard }) {
   return (
@@ -74,7 +74,7 @@ function Card({ item }: { item: RecallCard }) {
 }
 
 function Today() {
-  const day = useDay(),
+  const { day, sync } = useDay(),
     client = useQueryClient();
   const queryKey = ["recall", "daily", day];
   const result = useQuery({
@@ -88,7 +88,8 @@ function Today() {
   });
   const daily = result.data;
   function refresh() {
-    if (result.isFetching || day !== utcDay()) return;
+    if (day !== utcDay()) return sync();
+    if (result.isFetching) return;
     void client
       .fetchQuery({
         queryKey,
@@ -198,7 +199,7 @@ function Preview() {
           {check.data?.length === 0 ? (
             <>
               <p className="mb-3">用 Chrome 插件保存网页，或从一条闪记开始。</p>
-              <QuickCaptureModal first />
+              <FirstCaptureButton />
             </>
           ) : (
             "待消化收件箱已清空"

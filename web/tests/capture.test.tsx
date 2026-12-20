@@ -1,7 +1,8 @@
 import { it, vi, expect, beforeEach } from "vitest";
-import { fireEvent, screen } from "@testing-library/react";
-import { mount, response } from "./ui";
-import QuickCaptureModal from "@/components/QuickCaptureModal";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { response } from "./ui";
+import Shell from "@/components/Shell";
+import { api } from "@/lib/api";
 beforeEach(() => {
   HTMLDialogElement.prototype.showModal = function () {
     this.open = true;
@@ -9,7 +10,8 @@ beforeEach(() => {
   HTMLDialogElement.prototype.close = function () {
     this.open = false;
   };
-  mount(<QuickCaptureModal />);
+  vi.spyOn(api, "health").mockResolvedValue({ status: "ok" });
+  render(<Shell>{null}</Shell>);
   fireEvent.click(screen.getByText("快速录入"));
 });
 it.each(["web_note", "web_url", "file_import"])(
