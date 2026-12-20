@@ -6,8 +6,8 @@
 ---
 
 ## 1. 当前所处阶段
-- **当前阶段**：`Phase 1 / M1 已验收封版（v0.1.0-spec001） → 准备进入 Phase 2 / M2（Eval 基准集与评测框架）`
-- **下一行动者**：人类将 `main` 与 `v0.1.0-spec001` 推送至 GitHub 私有仓库；随后由 **Agent A** 启动 **Spec 002（Eval Golden Set & 评测框架）**（自 Spec 002 起严格按 `spec/NNN-<name>` 分支执行）。
+- **当前阶段**：`Phase 2 / M2 — Spec 002（Eval 基准集与评测框架）Ready for Dev`
+- **下一行动者**：人类将 Spec 002 提示词交给 **Agent B**，由 B 从最新 `main` 切出 **`spec/002-eval-harness`** 分支完成评测运行器实现并提交 Handoff，交回 **Agent A** 验收并合并回 `main`。
 
 ---
 
@@ -37,7 +37,7 @@
 | :--- | :--- | :--- | :--- | :---: | :--- |
 | `000` | Phase 0: PRD & ARCHITECTURE 定稿 | `Done` | Agent A | - | 已定稿 |
 | `001` | M1: 后端基础骨架、核心 Schema、模型抽象层与异步捕获管线 | `Done` | Agent B → A | 3 / 3 | Round 3 终审通过（29/29 tests，0 Blocker/0 Major），已打标签 `v0.1.0-spec001` |
-| `002` | M2: Eval 基准集与理解/检索评测框架 | `Next` | Agent A | - | 下一步启动（将切 `spec/002-eval-harness` 分支） |
+| `002` | M2: Eval 基准集与理解/检索评测框架 | `Ready for Dev` | Agent A (Trust Root) → Agent B (`spec/002-eval-harness`) | 0 / 3 | `evals/` 30 记忆 + 20 检索 + 8 召回场景已入库；[002-eval-harness.md](./specs/002-eval-harness.md) |
 | `003` | M3: 混合检索（RRF）与 Memory Graph 自动关联 | `Pending` | Agent B | - | *架构备忘：补齐中文 `pg_trgm`/CJK 分词、`pgvector` HNSW 索引与 `ix_jobs_due` 首列 `job_type`* |
 | `004` | M4: Proactive Recall Engine 与反馈闭环 | `Pending` | Agent B | - | - |
 | `005` | M5: Next.js Web 主应用 + Chrome 端侧捕获插件 | `Pending` | Agent B | - | - |

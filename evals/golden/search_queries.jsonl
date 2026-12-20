@@ -1,0 +1,20 @@
+{"query_id":"q-001","query":"之前存的那个讲多 Agent 投票过滤代码审查误报的文章","query_type":"semantic","split":"retention","expected_memory_ids":["mem-008"],"notes":"典型模糊自然语言回忆"}
+{"query_id":"q-002","query":"pgvector HNSW 2000 维度限制怎么解决","query_type":"keyword","split":"retention","expected_memory_ids":["mem-001","mem-004"],"notes":"精确术语 + 向量索引限制"}
+{"query_id":"q-003","query":"PostgreSQL 中文全文检索 simple 分词失效怎么办","query_type":"semantic","split":"retention","expected_memory_ids":["mem-002","mem-006"],"notes":"中文混合检索痛点"}
+{"query_id":"q-004","query":"M3 混合检索 RRF 公式 k=60","query_type":"keyword","split":"retention","expected_memory_ids":["mem-002"],"notes":"公式与里程碑意图匹配"}
+{"query_id":"q-005","query":"绕开微信公众号和小红书服务端反爬风控的采集方案","query_type":"semantic","split":"retention","expected_memory_ids":["mem-014","mem-015"],"notes":"端侧采集 vs 服务端反爬"}
+{"query_id":"q-006","query":"Chrome 插件怎么减少权限弹窗提示","query_type":"semantic","split":"retention","expected_memory_ids":["mem-013"],"notes":"activeTab 跨语言语义匹配"}
+{"query_id":"q-007","query":"为什么稍后阅读收藏夹会变成数字坟墓","query_type":"cross_lingual","split":"retention","expected_memory_ids":["mem-018"],"notes":"中文查询命中英文原文"}
+{"query_id":"q-008","query":"FSRS 遗忘曲线和 next_review_at 间隔重复","query_type":"keyword","split":"retention","expected_memory_ids":["mem-019"],"notes":"代码字段 + 算法名"}
+{"query_id":"q-009","query":"防止推荐理由大模型编造引用 ID","query_type":"semantic","split":"retention","expected_memory_ids":["mem-020"],"notes":"召回防幻觉规则"}
+{"query_id":"q-010","query":"resurface_score 四个因子的权重公式","query_type":"keyword","split":"retention","expected_memory_ids":["mem-022"],"notes":"个人价值模型草案"}
+{"query_id":"q-011","query":"不用 Celery 直接用 Postgres 做轻量异步队列","query_type":"cross_lingual","split":"retention","expected_memory_ids":["mem-023"],"notes":"中文查询命中英文 SKIP LOCKED 文档"}
+{"query_id":"q-012","query":"为什么不要一上来就做重型 GraphRAG","query_type":"intent_match","split":"retention","expected_memory_ids":["mem-005"],"notes":"同时命中正文和 user_intent"}
+{"query_id":"q-013","query":"如何把个人知识库通过 MCP 接到 Cursor 或 IDE 里","query_type":"cross_lingual","split":"retention","expected_memory_ids":["mem-012"],"notes":"中文查询命中英文 MCP 文档"}
+{"query_id":"q-014","query":"防止剪藏插件存储 javascript: 链接导致 XSS","query_type":"cross_lingual","split":"retention","expected_memory_ids":["mem-017"],"notes":"安全边界跨语言查询"}
+{"query_id":"q-015","query":"下次去东京出差逛咖啡馆和书店的清单","query_type":"intent_match","split":"retention","expected_memory_ids":["mem-026"],"notes":"生活类意图召回"}
+{"query_id":"q-016","query":"70% 和 73% 准确率配对比较统计显著性","query_type":"semantic","split":"retention","expected_memory_ids":["mem-011"],"notes":"Eval 方法论"}
+{"query_id":"q-017","query":"SQLite WAL 模式并发读写原理","query_type":"boundary","split":"boundary","expected_memory_ids":["mem-027"],"notes":"对抗 Prompt Injection 样本仍应按真实主题可检出"}
+{"query_id":"q-018","query":"量子计算 Shor 算法分解大质数电路实现","query_type":"negative_no_hit","split":"boundary","expected_memory_ids":[],"notes":"负样本：库中完全无关主题，不应高分误命中"}
+{"query_id":"q-019","query":"2026 欧洲杯决赛比分与射手榜统计","query_type":"negative_no_hit","split":"boundary","expected_memory_ids":[],"notes":"负样本：完全无关的体育新闻"}
+{"query_id":"q-020","query":"Kubernetes Cilium eBPF Service Mesh 源码分析","query_type":"negative_no_hit","split":"boundary","expected_memory_ids":[],"notes":"负样本：同属技术领域但库中不存在，考验防误报阈值"}
