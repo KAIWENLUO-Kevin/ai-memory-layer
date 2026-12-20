@@ -1,0 +1,69 @@
+from datetime import datetime
+from typing import Any, Literal
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, field_validator
+
+Consumption = Literal["inbox", "snoozed", "done", "archived"]
+Processing = Literal["pending", "processing", "ready", "failed"]
+
+
+class CaptureInput(BaseModel):
+    source_type: Literal["chrome_ext", "web_url", "web_note", "file_import"]
+    source_url: str | None = None
+    raw_title: str | None = None
+    raw_content: str
+    user_intent: str | None = None
+    metadata: dict[str, Any] | None = None
+
+    @field_validator("raw_content")
+    @classmethod
+    def non_empty(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Content cannot be blank")
+        return value
+
+
+class CaptureResult(BaseModel):
+    memory_id: UUID
+    job_id: UUID
+    deduplicated: bool
+
+
+class MemoryView(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: UUID
+    raw_capture_id: UUID
+    title: str
+    canonical_url: str | None
+    cleaned_markdown: str
+    user_intent: str | None
+    ai_summary: str | None
+    ai_key_points: list[str] | None
+    ai_inferred_use_case: str | None
+    tags: list[str]
+    processing_status: Processing
+    consumption_status: Consumption
+    resurface_score: float
+    next_review_at: datetime | None
+    last_interacted_at: datetime | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class JobView(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: UUID
+    memory_id: UUID
+    job_type: str
+    status: str
+    attempts: int
+    max_attempts: int
+    last_error: str | None
+    run_after: datetime
+    created_at: datetime
+    updated_at: datetime
+
+
+class MemoryDetail(MemoryView):
+    ingestion_job: JobView | None
