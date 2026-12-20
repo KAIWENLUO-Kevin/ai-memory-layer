@@ -68,3 +68,15 @@ def test_concurrent_captures_share_job(client):
         responses = list(pool.map(send, range(4)))
     assert sorted(r.status_code for r in responses) == [200, 200, 200, 202]
     assert len({r.json()["job_id"] for r in responses}) == 1
+
+
+def test_enqueue_failure_rolls_back_capture(client, session):
+    from sqlalchemy import text
+    from sqlalchemy.exc import IntegrityError
+
+    session.execute(text("ALTER TABLE ingestion_jobs ADD CHECK (status <> 'queued')"))
+    session.commit()
+    with pytest.raises(IntegrityError):
+        client.post(f"{PATH}/captures", json=NOTE)
+    for table in (RawCapture, MemoryItem, IngestionJob):
+        assert session.scalar(select(func.count()).select_from(table)) == 0
