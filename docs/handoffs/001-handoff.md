@@ -70,3 +70,10 @@ EMBEDDING_DIM=8 pytest -q
   - `alembic upgrade head` → `alembic downgrade base` → `alembic upgrade head` 均通过。降级仅剩版本表，最终版本为 `001 (head)`，`alembic check` 无差异。
   - `EMBEDDING_DIM=1536 pytest -q` 和 `EMBEDDING_DIM=8 pytest -q` 各 28 passed，无跳过、无警告。测试专用容器和卷已清理。未调用外部模型，仓库尚无 Eval 基准。
 - **复查注意事项** 通过任务的 `updated_at` 识别本次认领，固定租约 5 分钟，无心跳。超时后其他 Worker 可重新调用模型，可能产生重复调用成本，提交前校验认领时间可防止旧结果覆盖新结果。初始迁移的变更仅影响新装扩展，不迁移已存在于其他 Schema 的扩展。未修改受保护文档。
+
+## Round 3/3 修复记录
+
+- **终审范围** `git diff 0ec0d6a..2df3c5f`，仅改动 `backend/app/workers/ingestion_worker.py` 和 `backend/tests/test_worker.py`。
+- **唯一 Major** 回收过期 running 租约时先将 attempts 加一。达到 max_attempts 后，在同一事务将任务和记忆标记为 failed，记录 `worker: lease expired`，提交后直接返回，不调用 LLM 或 Embedding。
+- **回归验证** 3 个租约用例修复前均因计数未递增而失败，修复后全部通过。覆盖未达上限时只计一次、达到上限后不再自动重跑，以及通过 `POST /api/v1/memories/{id}/retry` 创建新任务恢复至 ready，原任务保留 failed。
+- **本地检查** `ruff check`、`ruff format --check` 通过。独立 PostgreSQL 16 + pgvector 测试库使用 Fake Provider，`EMBEDDING_DIM=1536 pytest -q` 与 `EMBEDDING_DIM=8 pytest -q` 各 29 passed，无跳过。交 Agent A 终审。
