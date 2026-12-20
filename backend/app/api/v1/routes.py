@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.db import get_session
-from app.models import MemoryItem
+from app.models import MemoryItem, RecallEvent
 from app.schemas.capture import (
     CaptureInput,
     CaptureResult,
@@ -20,14 +20,26 @@ from app.schemas.capture import (
     Processing,
     RelatedMemoryView,
 )
+from app.schemas.recall import (
+    DailyRecallResponse,
+    FeedbackRequest,
+    FeedbackResponse,
+    RecallEventView,
+    RecallSurface,
+)
 from app.schemas.search import SearchRequest, SearchResponse
 from app.services.capture import capture, enqueue, latest_job
 from app.services.graph import related_memories
 from app.services.llm import (
     EmbeddingProvider,
     FakeEmbeddingProvider,
+    FakeLLMProvider,
+    LLMProvider,
     OpenAICompatibleEmbeddingProvider,
+    OpenAICompatibleLLMProvider,
 )
+from app.services.recall import daily_recall
+from app.services.recall.feedback import record_feedback
 from app.services.search import EmbeddingUnavailable, search
 
 router = APIRouter(prefix="/api/v1")
@@ -139,3 +151,59 @@ def search_memories(
         return search(session, data, provider)
     except EmbeddingUnavailable:
         raise HTTPException(503, "Embedding unavailable") from None
+
+
+@lru_cache(maxsize=1)
+def _real_llm(
+    base_url: str, key: SecretStr, model: str, timeout: float
+) -> OpenAICompatibleLLMProvider:
+    return OpenAICompatibleLLMProvider()
+
+
+def get_llm_provider() -> LLMProvider:
+    if settings.use_fake_providers:
+        return FakeLLMProvider()
+    try:
+        return _real_llm(
+            settings.llm_base_url,
+            settings.llm_api_key,
+            settings.llm_model,
+            settings.llm_timeout_seconds,
+        )
+    except Exception:  # noqa: BLE001 - redact provider errors
+        raise HTTPException(503, "LLM unavailable") from None
+
+
+@router.get("/recall/daily")
+def get_daily(
+    session: DB,
+    provider: Annotated[LLMProvider, Depends(get_llm_provider)],
+    limit: Annotated[int, Query(ge=1, le=10)] = 3,
+    refresh: bool = False,
+) -> DailyRecallResponse:
+    return daily_recall(session, provider, limit=limit, refresh=refresh)
+
+
+@router.get("/recall/events")
+def list_events(
+    session: DB,
+    surface: RecallSurface | None = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+    offset: Annotated[int, Query(ge=0, le=100_000)] = 0,
+) -> list[RecallEventView]:
+    query = select(RecallEvent)
+    if surface is not None:
+        query = query.where(RecallEvent.surface == surface)
+    query = (
+        query.order_by(
+            RecallEvent.shown_at.desc(), RecallEvent.rank_position, RecallEvent.id.desc()
+        )
+        .limit(limit)
+        .offset(offset)
+    )
+    return [RecallEventView.model_validate(e) for e in session.scalars(query)]
+
+
+@router.post("/memories/{memory_id}/feedback", status_code=201)
+def post_feedback(memory_id: UUID, data: FeedbackRequest, session: DB) -> FeedbackResponse:
+    return record_feedback(session, memory_id, data)
