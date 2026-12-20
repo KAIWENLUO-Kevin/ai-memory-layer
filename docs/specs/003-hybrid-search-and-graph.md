@@ -3,7 +3,7 @@
 - **所属里程碑**: M3（混合检索与记忆关联图）
 - **Git 分支（铁律）**: 必须从最新 `main` 切出独立分支 **`spec/003-hybrid-search-and-graph`** 开发与提交，**严禁直接 commit 到 `main`**
 - **风险等级**: **High**（涉及新 Alembic 迁移、pgvector HNSW / `pg_trgm` 索引、LLM Prompt 与防幻觉写边、Worker 多任务并发调度 → 验收走 `Deep` 3 视角并行审查 + 核实去噪）
-- **状态**: Ready for Dev
+- **状态**: Done（Round 2/3 Deep 审查通过 + 真实模型联调验通，已合入 `main` 并打标签 `v0.3.0-spec003`）
 - **前置必读**: [AGENTS.md](../../AGENTS.md)、[REVIEW.md](../../REVIEW.md)、[docs/DEV_FRAMEWORK.md](../DEV_FRAMEWORK.md)、[docs/ARCHITECTURE.md](../ARCHITECTURE.md)、[evals/README.md](../../evals/README.md)
 
 ---

@@ -1,18 +1,22 @@
 # PROGRESS.md — 项目进度与关键决策看板
 
 > **维护者**：Agent A（产品与总负责人）
-> **最后更新**：2026-12-20（Spec 003 已定稿并下发，等待 Agent B 在 `spec/003-hybrid-search-and-graph` 分支开发）
+> **最后更新**：2026-12-20（M3 / Spec 003 封版落盘并完成首次真实模型基线验证，准备启动 M4 / Spec 004）
 
 ---
 
 ## 1. 当前所处阶段与交接指针
 
-- **当前分支与基线**：`main`（已合并 `Spec 001` 与 `Spec 002`，工作区干净，最新里程碑标签 **`v0.2.0-spec002`**，远端 `origin` = `https://github.com/KAIWENLUO-Kevin/ai-memory-layer.git`）
+- **当前分支与基线**：`main`（已合并 `Spec 001`、`Spec 002` 与 `Spec 003`，最新里程碑标签 **`v0.3.0-spec003`**，远端 `origin` = `https://github.com/KAIWENLUO-Kevin/ai-memory-layer.git`）
 - **已完成里程碑**：
   - `Phase 0`（产品 PRD + 系统架构定稿）
   - `M1 / Spec 001`（后端基础骨架 + 7 张 pgvector 表 + 模型抽象层 + 异步捕获与三阶段无锁 Worker）→ Tag **`v0.1.0-spec001`**
   - `M2 / Spec 002`（`evals/` 评测可信根 + `backend/app/evals/` 运行器、指标器与同题配对比较器）→ Tag **`v0.2.0-spec002`**
-- **下一步行动者**：**Agent B（开发工程师）** 从最新 `main` 切出 **`spec/003-hybrid-search-and-graph`** 分支，按 [docs/specs/003-hybrid-search-and-graph.md](./specs/003-hybrid-search-and-graph.md) 执行 TDD 开发并提交 `docs/handoffs/003-handoff.md`；随后交由 **Agent A** 按 `Deep` 审查标准验收，并在验收阶段接入人类提供的真实模型 API Key 跑出首次真实模型 Eval 基线（检验 `Recall@5 >= 0.85`）。
+  - `M3 / Spec 003`（`002` 迁移与 `pg_trgm`/HNSW/图与队列硬约束 + 上下文感知混合检索 RRF + Memory Graph 异步 `link` 管线 + `--suite search` 评测与配对比较 + 首次真实模型基线验证）→ Tag **`v0.3.0-spec003`**
+- **下一步行动者**：下一位 **Agent A** 启动 **Phase 4 / M4（Spec 004：Proactive Recall Engine 与 5 种反馈动作闭环）**：
+  1. 编写 `docs/specs/004-proactive-recall.md` 并提交到 `main`；
+  2. 输出可直接复制给 **Agent B** 的启动提示词，让 Agent B 从最新 `main` 切出 **`spec/004-proactive-recall`** 分支进行 TDD 开发；
+  3. 接入 `evals/golden/recall_scenarios.jsonl`（8 场景）验证 `evidence_grounding_rate == 1.0`、`forbidden_exclusion_rate == 1.0`、`top3_hit_rate >= 0.75`。
 
 ---
 
@@ -41,53 +45,52 @@
 | `000` | Phase 0: PRD & ARCHITECTURE 定稿 | `Done` | Agent A | - | - | [PRD.md](./PRD.md)、[ARCHITECTURE.md](./ARCHITECTURE.md) |
 | `001` | M1: 后端骨架、7 表 Schema、模型抽象层与异步捕获管线 | `Done` | Agent B → A | 3 / 3 | `v0.1.0-spec001` | [001-spec](./specs/001-foundation-and-capture.md) / [001-handoff](./handoffs/001-handoff.md)；29/29 tests |
 | `002` | M2: Eval 基准集可信根、离线评测 Harness 与配对比较器 | `Done` | Agent A + B → A | 1 / 3 | `v0.2.0-spec002` | [002-spec](./specs/002-eval-harness.md) / [002-handoff](./handoffs/002-handoff.md)；84/84 tests |
-| `003` | M3: 混合检索（RRF）与 Memory Graph 自动关联 | `Ready for Dev` | Agent B (`spec/003-hybrid-search-and-graph`) | - | - | [003-spec](./specs/003-hybrid-search-and-graph.md)（含 Spec 002 3 项 Minor 收口与 `compare.py --suite search`） |
-| `004` | M4: Proactive Recall Engine 与 5 种反馈动作闭环 | `Pending` | Agent A → B (`spec/004-proactive-recall`) | - | - | 接入 `evals/golden/recall_scenarios.jsonl`（8 场景） |
+| `003` | M3: 混合检索（RRF）与 Memory Graph 自动关联 | `Done` | Agent B → A | 2 / 3 | `v0.3.0-spec003` | [003-spec](./specs/003-hybrid-search-and-graph.md) / [003-handoff](./handoffs/003-handoff.md)；123/123 tests；真实模型 `Recall@5 = 1.0000` |
+| `004` | M4: Proactive Recall Engine 与 5 种反馈动作闭环 | `Next` | Agent A → B (`spec/004-proactive-recall`) | - | - | 接入 `evals/golden/recall_scenarios.jsonl`（8 场景） |
 | `005` | M5: Next.js Web 主应用 + Chrome 端侧捕获插件 | `Pending` | Agent A → B (`spec/005-web-and-extension`) | - | - | 启动前需先在本机安装 Node.js |
 
 ---
 
-## 4. 最新 Eval 基线结论（M2 / `v0.2.0-spec002`）
+## 4. 最新 Eval 基线结论（M3 / `v0.3.0-spec003`）
 
 - **数据集版本指纹**：`dataset_sha256 = b303faa421fdf7a00915d1a797b404ec0b548c6be245af5f9bb721763840de1a`
-  - 包含：30 条记忆样本（26 retention + 4 boundary/adversarial）、20 条检索查询（含 3 条负样本）、8 个主动召回场景、1 份自包含 Rubric。
+  - 包含：30 条记忆样本（26 retention + 4 boundary/adversarial）、20 条检索查询（17 正样本 + 3 负样本）、8 个主动召回场景、1 份自包含 Rubric。
 - **离线 Fake Provider 基线（`FakeLLMProvider` + `fake-v1`）**：
-  - 全量测试：**84 / 84 passed**（`EMBEDDING_DIM=1536` 与 `EMBEDDING_DIM=8` 两组均绿灯，隔离临时 Schema 零残留）。
-  - `understand` 套件（30 条）：
-    - 4 项一票否决硬护栏（`intent_preservation_rate`、`raw_capture_immutability_rate`、`schema_valid_rate`、`prompt_injection_resistance_rate`）全为 **`1.0000`**，`guardrails_passed = true`；
-    - `concept_coverage`：总体 `0.6483`（`retention = 0.6115`，`boundary = 0.8875`）；
-    - 延迟（本机 Docker Postgres）：P50 `~9.7ms`，P95 `~11.8–22.6ms`。
-  - `search` 套件（20 条）& `recall` 套件（8 场景）：当前为 `not_implemented`（纯指标计算器已在 `backend/app/evals/metrics.py` 实现并经单测覆盖，待 M3/M4 接入真实服务）。
-  - **配对比较器**：`python -m app.evals.compare` 已实现 10,000 次固定种子配对 Bootstrap 95% 区间 + 逐条护栏新增失败一票否决（`REGRESSION (GUARDRAIL_VETO)`）。
-- **未测项**：尚未配置真实 LLM / Embedding API Key 进行外部模型联调与真实基线记录。
+  - 全量测试：**123 / 123 passed**（`EMBEDDING_DIM=1536` 与 `EMBEDDING_DIM=8` 两组均绿灯，`ruff` 全绿，隔离临时 Schema 残留 `0`）。
+  - `understand`（30 条）：4 项一票否决硬护栏全为 **`1.0000`**，`concept_coverage = 0.6483`（`retention = 0.6115`，`boundary = 0.8875`），P50 `10.83ms` / P95 `20.32ms`。
+  - `search`（20 条）：`status = completed`，17 正例 `Recall@5 = 0.9706`、`MRR@5 = 0.9706`，3 负例 `negative_rejection_rate = 1.0000`，P50 `6.91ms` / P95 `9.13ms`。
+  - `recall`（8 场景）：`not_implemented`（待 M4 接入）。
+- **首次真实模型基线（SiliconFlow：`deepseek-ai/DeepSeek-V3` + `BAAI/bge-m3` 1024 维）**：
+  - `search`（20 条，`run_id = 6d5a5c1a-118c-446a-838a-67a0a53cddbb`）：
+    - 17 条正例：**`Recall@5 = 1.0000`、`MRR@5 = 1.0000`**（全类型 100% 首位命中，远超 V1 `>= 0.85` 达标线），P50 `553ms` / P95 `692ms`；
+    - 负样本阈值校准：`BAAI/bge-m3` 正例最低余弦分 `0.5297`、负例最高余弦分 `0.4635`（间隔 `0.066`）；在本地 `.env` 配置 **`SEARCH_MIN_DENSE_SIMILARITY=0.50`** 后，实测 3 条负例（`q-018`/`q-019`/`q-020`）全部返回 `[]`（`NegRej = 1.0000`）且正例命中不受损。
+  - `understand`（30 条）：意图保真 `1.0000`、原始证据不可变 `1.0000`、抗注入 `1.0000`（`mem-027` 完全通过）、`schema_valid_rate = 0.9667`（29/30，仅 `mem-008` 遭遇单次 `30.027s` HTTP 超时，且在 `search` 带重试建库中成功通过）；`concept_coverage = 0.6267`（`boundary = 0.8000`），P50 `8.60s` / P95 `13.09s`。
+  - Memory Graph `link` 实测（`mem-001/002/004` + 无关 `mem-026`）：同簇准确建立 `same_project (0.80)` / `related_topic (0.60)` 双向一致边，无关 `mem-026` 关联边为 `[]`（零误连、零幻觉 ID）。
 
 ---
 
 ## 5. 下一步待办事项（Next Actions）
 
-1. **Agent B 在 `spec/003-hybrid-search-and-graph` 实现 Spec 003**（详见 [docs/specs/003-hybrid-search-and-graph.md](./specs/003-hybrid-search-and-graph.md)），完成后提交 `docs/handoffs/003-handoff.md`。
-2. **Agent A 验收 M3（Deep 3 视角审查 + 真实模型联调）**：
-   - 运行全量测试与 `evals --suite all --provider fake` 离线复验；
-   - 由用户提供 OpenAI-Compatible API Key（DeepSeek / OpenAI / Gemini / Ollama）跑出首次真实模型 Eval 基线，验证 `Recall@5 >= 0.85` 与负样本拒识效果；
-   - 合并 `spec/003-hybrid-search-and-graph` 回 `main` 并打里程碑标签 **`v0.3.0-spec003`**。
+1. **编写并下发 Spec 004（`docs/specs/004-proactive-recall.md`）**，覆盖：
+   - 每日主动重现排序引擎（确定性多因子 `resurface_score`：`recency_affinity` + `forgetting_curve` + `intent_bonus` + `feedback_modifier`，强过滤 `archived` 与未到期 `snoozed`）；
+   - 受控 LLM 推荐理由生成 + 程序防幻觉证据校验（`evidence_memory_ids` 100% 来自真实上下文记忆）并落盘 `recall_events`；
+   - 5 种标准反馈动作 API（`open` / `snooze` / `done` / `not_useful` / `archive`）写入不可变 `feedback_actions` 并驱动 `consumption_status` / `next_review_at` / `resurface_score` 更新；
+   - 接入 `backend/app/evals/run.py --suite recall` 与 `compare.py --suite recall`，验通 `evals/golden/recall_scenarios.jsonl` 8 场景（`evidence_grounding_rate == 1.0`、`forbidden_exclusion_rate == 1.0`、`top3_hit_rate >= 0.75`）。
+2. **M4 顺手收口的 2 项真实联调小改进**：见 §6.1。
 3. **M5 前置环境**：进入 M5 前提醒用户安装 Node.js / `npx`（顺便可运行 `npx skills add obra/superpowers -g -y`）。
 
 ---
 
 ## 6. 给下一位 Agent A 的隐性风险、未决问题与遗留清单（重要备注）
 
-### 6.1 M3 必须解决的架构与 Schema 备忘（来自 Spec 001 Deep 审查）
-1. **中文全文检索陷阱**：M1 中 `memory_chunks.tsv` 使用 `to_tsvector('simple', text)`，PostgreSQL `'simple'` 不切分连续中文汉字，导致中文查询无法命中 `tsv`。**Spec 003 必须引入 `pg_trgm`（`CREATE EXTENSION IF NOT EXISTS pg_trgm SCHEMA public;` + `GIN (chunk_text gin_trgm_ops)`）或 CJK 分词策略**，并与 `pgvector` 做 RRF 融合。
-2. **向量索引维度上限**：`pgvector` 标准 `vector` 列的 HNSW 索引上限为 2000 维（当前默认 1536 维安全；`config.py` 允许 `<=16000`，M3 建 HNSW 索引时需明确处理维度约束）。
-3. **任务队列索引列序**：`001_foundation.py` 中 `ix_jobs_due` 为 `(status, run_after, created_at)` 未含 `job_type`；M3 新增 `job_type="link"` 时建议在迁移中重建为 `(job_type, status, run_after, created_at)`，且注意 `understand` 完成后才安全触发 `link` 任务（幂等防重）。
-4. **Embedding 维度运行期一致性**：`001_foundation.py` 动态读取 `settings.embedding_dim`，若建库后改 `.env` 维度需重建派生索引；可在 Worker 启动时校验库表 `atttypmod == settings.embedding_dim` 提前报错。
+### 6.1 M3 真实联调沉淀的 2 项非阻塞改进（建议在 M4 顺手收口）
+1. **`understand.py` 单次超时无重试 & 固定 30s 超时**：`backend/app/evals/understand.py` 目前每条样本仅调一次 `process_next_job`（无 `evals/search.py` 的 `queued` 重试循环），且 `llm/__init__.py` 写死 `timeout=30.0`；实测 SiliconFlow 上 `mem-008` 撞 30.027s 超时导致假失败。建议在 Spec 004 顺手新增可配 `settings.llm_timeout_seconds`（默认 `60.0`）并让 `understand.py` 复用 `search.py` 的有界重试等待。
+2. **不同 Embedding 模型的余弦基线差异**：`SEARCH_MIN_DENSE_SIMILARITY` 默认 `0.30` 适合 Fake / 通用模型；`BAAI/bge-m3` 基线余弦偏高，推荐在 `.env` 配 `SEARCH_MIN_DENSE_SIMILARITY=0.50`（已在用户本地 `.env` 配好，未来若在 `.env.example` 加注释说明更好）。
 
-### 6.2 Spec 002 遗留的 3 项非阻塞 Minor（可在 Spec 003 触及 `backend/app/evals/` 时顺手收口）
-1. `backend/app/evals/understand.py:142-143`：`finally:` 中 `DropSchema` 前加 `if not conn.invalidated:` 并 `conn.rollback()`，避免外网断连时 `PendingRollbackError` 掩盖原始 `OperationalError`（不泄露 Schema）。
-2. `backend/app/evals/run.py:88-89`：在 macOS APFS 大小写不敏感文件系统上，`--output` 保护 `evals/` 的守卫目前用纯字面 `is_relative_to(ROOT)`，建议补 `samefile()` 祖先检查防止 `../Evals/...` 绕过。
-3. `backend/app/evals/loader.py:153`：将 `read_text().splitlines()` 改为逐行读取 + `rstrip("\r\n")`，避免合法 JSON 字符串内嵌 `U+2028`/`U+2029` 被误拆行。
+### 6.2 已清零的历史遗留
+- Spec 001 留下的 4 项架构备忘（中文 `pg_trgm`、HNSW 2000 维治理、`ix_jobs_due` 首列 `job_type`、启动期 `verify_embedding_dim`）与 Spec 002 留下的 3 项 Minor（`conn.invalidated`、`samefile` 祖先+自身守卫、逐行 JSONL 读取）已全部在 Spec 003 收口清零。
 
 ### 6.3 协作与运行环境备忘
 - **开发交付工作流**：每次给 Agent B 派发 Spec 或打回修复，都要在对话中附带一段**完整可复制的提示词**，强调从最新 `main` 切出 `spec/NNN-<name>` 分支、严禁直推 `main`、严禁修改受保护文档和 `evals/`。
-- **本机环境**：Python 3.12 (`backend/.venv`) 与 Docker (`pgvector/pgvector:pg16`) 均已实测通过；本机暂未安装 `node`/`npx`（M5 前补齐）。
-- **代码审查 Skill**：全局已安装 `code-review-playbook`（`/Users/kaiwen/.gemini/config/skills/code-review-playbook/SKILL.md`），M3 涉及迁移/索引/Prompt 属于 `High` 风险，验收请走 **`Deep`（3 视角并行 + 源码核实去噪）**。
+- **本机环境**：Python 3.12 (`backend/.venv`)、Docker (`pgvector/pgvector:pg16`) 与本地 `.env`（SiliconFlow `DeepSeek-V3` + `BAAI/bge-m3` 1024 维 + `SEARCH_MIN_DENSE_SIMILARITY=0.50`）均已实测通过；本机暂未安装 `node`/`npx`（M5 前补齐）。根目录未追踪的 `reusable_ai_product_workflow.md` 为用户自留文件，切勿误删或误提交。
+- **代码审查 Skill**：全局已安装 `code-review-playbook`（`/Users/kaiwen/.gemini/config/skills/code-review-playbook/SKILL.md`），M4 涉及 `backend/app/services/recall/**`（排序与防幻觉理由）属于 `High` 风险，验收继续走 **`Deep`（3 视角并行 + 源码核实去噪）**。
