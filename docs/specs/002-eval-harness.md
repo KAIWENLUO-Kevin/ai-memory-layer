@@ -3,7 +3,7 @@
 - **所属里程碑**: M2（Eval 先行）
 - **Git 分支（铁律）**: 必须从最新 `main` 切出独立分支 **`spec/002-eval-harness`** 开发与提交，**严禁直接 commit 到 `main`**
 - **风险等级**: Medium（涉及评测数据集校验、隔离数据库执行、模型运行统计与配对比较 → 验收走 `Standard` 审查；若触及 `backend/app/services/llm/**` 则升为 `Deep`）
-- **状态**: Ready for Dev
+- **状态**: Done（Round 1/3 一次验收通过，已合入 `main` 并打标签 `v0.2.0-spec002`）
 - **前置必读**: [AGENTS.md](../../AGENTS.md)、[REVIEW.md](../../REVIEW.md)、[docs/DEV_FRAMEWORK.md](../DEV_FRAMEWORK.md)、[evals/README.md](../../evals/README.md)
 
 ---
