@@ -282,3 +282,56 @@ it("switches UTC keys on a click before the midnight timer fires", async () => {
   await act(() => vi.advanceTimersByTimeAsync(11000));
   expect(requests).toHaveLength(2);
 });
+
+it.each([
+  [true, "今日回顾已完成", "可以换一批，或继续阅读。"],
+  [
+    false,
+    "给新记忆一点时间",
+    "新收藏先留在收件箱，沉淀几天或产生新关联后会自动重现。",
+  ],
+] as const)(
+  "restores the empty daily view after reload (cached=%s)",
+  async (cached, heading, hint) => {
+    vi.spyOn(api, "daily").mockResolvedValue({
+      generated_at: daily.generated_at,
+      cached,
+      total: 0,
+      items: [],
+    });
+    vi.spyOn(api, "list").mockResolvedValue([]);
+    mount(<Home />);
+    expect(await screen.findByRole("heading", { level: 3 })).toHaveTextContent(
+      heading,
+    );
+    expect(screen.getByText(hint)).toBeVisible();
+  },
+);
+
+it("waits for the first-memory check without flashing a cleared Inbox", async () => {
+  let resolveCheck!: (value: Response) => void;
+  const check = new Promise<Response>((resolve) => {
+    resolveCheck = resolve;
+  });
+  const fetcher = vi.fn(async (url: string) => {
+    if (url.includes("recall")) return response(daily);
+    return url.endsWith("memories?limit=1") ? check : response([]);
+  });
+  vi.stubGlobal("fetch", fetcher);
+  mount(<Home />);
+  await waitFor(() =>
+    expect(
+      fetcher.mock.calls.some(([url]) => url.endsWith("memories?limit=1")),
+    ).toBe(true),
+  );
+  expect(screen.queryByText("待消化收件箱已清空")).toBeNull();
+  expect(screen.queryByText("立即录入第一条记忆")).toBeNull();
+  resolveCheck(response([]));
+  expect(await screen.findByText("立即录入第一条记忆")).toBeVisible();
+  expect(screen.queryByText("待消化收件箱已清空")).toBeNull();
+});
+
+it("disables browser history suggestions over search filters", () => {
+  mount(<Search />);
+  expect(screen.getByRole("searchbox")).toHaveAttribute("autocomplete", "off");
+});

@@ -114,12 +114,17 @@ export function extract() {
     }
   }
   if (!text) return null;
+  const heading = document.getElementById("activity-name");
+  const pageTitle = document.title.replaceAll("\0", "").trim();
+  let title = heading ? read(heading) : "";
+  if (!title && ["", "微信公众平台", "微信公众号"].includes(pageTitle)) {
+    const meta = document.querySelector('meta[property="og:title"]');
+    title = meta?.getAttribute("content")?.replaceAll("\0", "").trim() || "";
+  }
   const chars = Array.from(text);
   return {
     source_type: "chrome_ext",
-    raw_title: Array.from(document.title.replaceAll("\0", ""))
-      .slice(0, 512)
-      .join(""),
+    raw_title: Array.from(title || pageTitle).slice(0, 512).join(""),
     raw_content: chars.slice(0, 500000).join(""),
     metadata: {
       domain: location.hostname,

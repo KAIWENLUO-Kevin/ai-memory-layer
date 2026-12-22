@@ -88,8 +88,8 @@ export function Detail({ id }: { id: string }) {
               </>
             )}
             {m.ai_inferred_use_case && (
-              <div className="meta">
-                <b>AI 推测用途</b>
+              <div className="meta border-t border-rule pt-3">
+                <b className="text-pine">AI 推测用途</b>
                 <p>{m.ai_inferred_use_case}</p>
               </div>
             )}

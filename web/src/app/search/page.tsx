@@ -110,6 +110,7 @@ export default function Search() {
           <input
             type="search"
             name="query"
+            autoComplete="off"
             aria-label="搜索记忆"
             required
             maxLength={500}

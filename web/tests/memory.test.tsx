@@ -296,3 +296,17 @@ it("orders mixed UTC precision by microsecond and descending UUID across busy pa
     ["2"],
   ]);
 });
+
+it("separates the higher-contrast AI use label from the warm intent quote", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => response({ ...row, user_intent: "真实保存意图" })),
+  );
+  mount(<Detail id="a" />);
+  const label = await screen.findByText("AI 推测用途");
+  expect(label).toHaveClass("text-pine");
+  expect(label.closest("blockquote")).toBeNull();
+  expect(screen.getByText("真实保存意图").closest("blockquote")).toHaveClass(
+    "intent",
+  );
+});

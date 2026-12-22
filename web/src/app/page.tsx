@@ -87,6 +87,9 @@ function Today() {
     retry: false,
   });
   const daily = result.data;
+  const completed = Boolean(
+    daily?.completed || (daily?.cached && daily.items.length === 0),
+  );
   function refresh() {
     if (day !== utcDay()) return sync();
     if (result.isFetching) return;
@@ -146,9 +149,9 @@ function Today() {
         ) : (
           <State>
             <BookMarked className="mx-auto mb-3 text-pine" />
-            <h3>{daily.completed ? "今日回顾已完成" : "给新记忆一点时间"}</h3>
+            <h3>{completed ? "今日回顾已完成" : "给新记忆一点时间"}</h3>
             <p className="mt-1 text-muted">
-              {daily.completed
+              {completed
                 ? "可以换一批，或继续阅读。"
                 : "新收藏先留在收件箱，沉淀几天或产生新关联后会自动重现。"}
             </p>
@@ -186,7 +189,7 @@ function Preview() {
       </div>
       {list.error ? (
         <State error={list.error} retry={() => list.refetch()} />
-      ) : !list.data ? (
+      ) : !list.data || (!list.data.length && check.isPending) ? (
         <State />
       ) : list.data.length ? (
         <div className="panel divide-rule divide-y">
@@ -194,6 +197,8 @@ function Preview() {
             <MemoryRow key={m.id} item={m} />
           ))}
         </div>
+      ) : check.error ? (
+        <State error={check.error} retry={() => check.refetch()} />
       ) : (
         <State>
           {check.data?.length === 0 ? (

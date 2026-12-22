@@ -16,6 +16,23 @@ const detail = /** @type {HTMLAnchorElement} */ (
 );
 if (!title || !info || !status) throw Error();
 
+document
+  .getElementById("close")
+  ?.addEventListener("click", () => window.close());
+document.addEventListener(
+  "keydown",
+  (e) => {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      window.close();
+    } else if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+      e.preventDefault();
+      if (!e.repeat && !button.disabled) button.click();
+    }
+  },
+  true,
+);
+
 /** @param {"api"|"web"} kind */
 function select(kind) {
   return /** @type {HTMLSelectElement} */ (document.getElementById(kind));
@@ -39,23 +56,42 @@ for (const kind of /** @type {const} */ (["api", "web"])) {
   };
 }
 
+const noAccess = "当前快捷键未获得页面访问权限，请点击工具栏插件图标重试";
 async function current() {
-  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  if (!tab?.url || !tab.id || !/^https?:\/\//i.test(tab.url)) return null;
-  const source_url = cleanUrl(tab.url);
-  const [{ result }] = await chrome.scripting.executeScript({
-    target: { tabId: tab.id },
-    func: extract,
-  });
-  if (!result || result.metadata.domain !== new URL(source_url).hostname)
-    return null;
-  return { ...result, source_url };
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (attempt) await new Promise((resolve) => setTimeout(resolve, 80));
+    let restricted = false;
+    for (const scope of [
+      { currentWindow: true },
+      { lastFocusedWindow: true },
+    ]) {
+      const [tab] = await chrome.tabs
+        .query({ active: true, ...scope })
+        .catch(() => []);
+      if (!tab?.url) continue;
+      if (!/^https?:\/\//i.test(tab.url)) {
+        restricted = true;
+        continue;
+      }
+      if (tab.id == null || tab.id < 0) continue;
+      const source_url = cleanUrl(tab.url);
+      const [{ result }] = await chrome.scripting.executeScript({
+        target: { tabId: tab.id },
+        func: extract,
+      });
+      if (!result) return "未检测到可提取正文，请选中一段文字后重试";
+      if (result.metadata.domain !== new URL(source_url).hostname)
+        return noAccess;
+      return { ...result, source_url };
+    }
+    if (restricted) return "当前页面不受支持，请打开 HTTP/HTTPS 网页";
+  }
+  return noAccess;
 }
-const capture = await current().catch(() => null);
-if (!capture) {
+const capture = await current().catch(() => noAccess);
+if (typeof capture === "string") {
   title.textContent = "无法提取此页";
-  info.textContent =
-    "请打开可访问的 HTTP 或 HTTPS 网页，或选中一段正文后重试。";
+  info.textContent = capture;
 } else {
   const { domain, capture_mode, truncated } = capture.metadata;
   title.textContent = capture.raw_title || domain;
@@ -96,10 +132,4 @@ if (!capture) {
     button.disabled = false;
     intent.disabled = false;
   };
-  document.addEventListener("keydown", (e) => {
-    if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
-      e.preventDefault();
-      button.click();
-    }
-  });
 }

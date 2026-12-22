@@ -62,6 +62,17 @@ button {
 button:disabled {
   opacity: 0.55;
 }
+#close {
+  width: auto;
+  margin: 0;
+  padding: 4px 8px;
+  background: transparent;
+  color: #20584c;
+  font-size: 13px;
+}
+#close:hover {
+  background: #e8f1eb;
+}
 summary,
 button {
   cursor: pointer;

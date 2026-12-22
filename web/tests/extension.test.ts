@@ -1,9 +1,11 @@
+import { readFileSync } from "node:fs";
 import { expect, it, vi, afterEach } from "vitest";
 import { extract, cleanUrl } from "../../extension/src/extractor";
 import { originFor, save } from "../../extension/src/api";
 import manifest from "../../extension/manifest.json";
 
 afterEach(() => {
+  vi.unstubAllGlobals();
   document.body.replaceChildren();
   document.title = "";
   window.getSelection()?.removeAllRanges();
@@ -241,3 +243,166 @@ it("uses only the selected substring in a read-only region", () => {
   expect(capture?.metadata.capture_mode).toBe("selection");
   expect(capture?.raw_content).toBe("选中文字");
 });
+
+it.each([
+  [
+    "微信公众平台",
+    '<h1 id="activity-name">  公众号标题<span hidden>隐藏</span>  </h1>',
+    "公众号标题",
+  ],
+  [
+    "微信公众平台",
+    '<div hidden><h1 id="activity-name">不可见</h1></div>',
+    "分享标题",
+  ],
+  ["", '<h1 id="activity-name"> </h1>', "分享标题"],
+  ["普通网页标题", "", "普通网页标题"],
+])("resolves article titles for %s with %s", (title, heading, expected) => {
+  document.title = title;
+  document.body.insertAdjacentHTML(
+    "beforeend",
+    heading +
+      '<div id="js_content">正文</div><meta property="og:title" content="分享标题">',
+  );
+  expect(extract()?.raw_title).toBe(expected);
+});
+it("strips NUL and caps a visible activity title at 512 code points", () => {
+  document.body.insertAdjacentHTML(
+    "beforeend",
+    '<h1 id="activity-name"></h1><div id="js_content">正文</div>',
+  );
+  document.querySelector("h1")!.textContent = "标题\0" + "🌱".repeat(520);
+  expect(extract()?.raw_title).toBe("标题" + "🌱".repeat(510));
+});
+
+const popupHtml = readFileSync("../extension/src/popup.html", "utf8");
+const tab = { id: 7, url: "https://page.test/?token=private" };
+function popup() {
+  vi.resetModules();
+  // A fresh document per popup keeps keyboard listeners isolated across opens.
+  const frame = document.body.appendChild(document.createElement("iframe"));
+  const doc = frame.contentDocument!;
+  const parsed = new DOMParser().parseFromString(popupHtml, "text/html");
+  doc.body.replaceWith(doc.importNode(parsed.body, true));
+  vi.stubGlobal("document", doc);
+  const query = vi.fn().mockResolvedValue([tab]);
+  const executeScript = vi
+    .fn()
+    .mockResolvedValue([
+      {
+        result: {
+          raw_title: "标题",
+          raw_content: "private body",
+          metadata: { domain: "page.test", capture_mode: "article" },
+        },
+      },
+    ]);
+  const sendMessage = vi.fn().mockResolvedValue({ memory_id: "abc" });
+  vi.stubGlobal("chrome", {
+    tabs: { query },
+    scripting: { executeScript },
+    runtime: { sendMessage },
+    storage: { local: { get: async () => ({}) } },
+  });
+  const close = vi.spyOn(window, "close").mockImplementation(() => {});
+  return {
+    query,
+    executeScript,
+    sendMessage,
+    close,
+    intent: doc.querySelector("textarea")!,
+    save: doc.querySelector("#save")!,
+    load: () => import("../../extension/src/popup.js"),
+  };
+}
+
+it("falls back to the last focused window when the current tab has no URL", async () => {
+  const ui = popup();
+  ui.query.mockResolvedValueOnce([{ id: 4 }]);
+  await ui.load();
+  expect(ui.query.mock.calls).toEqual([
+    [{ active: true, currentWindow: true }],
+    [{ active: true, lastFocusedWindow: true }],
+  ]);
+  expect(ui.executeScript).toHaveBeenCalledWith(
+    expect.objectContaining({ target: { tabId: tab.id } }),
+  );
+  expect(ui.save).toBeEnabled();
+});
+it("retries a missing tab once after 80 ms", async () => {
+  const ui = popup();
+  const timer = vi.spyOn(globalThis, "setTimeout");
+  ui.query.mockResolvedValueOnce([]).mockResolvedValueOnce([]);
+  await ui.load();
+  expect(timer).toHaveBeenCalledWith(expect.any(Function), 80);
+  expect(ui.query).toHaveBeenCalledTimes(3);
+  expect(ui.executeScript).toHaveBeenCalledOnce();
+});
+const noAccess = "当前快捷键未获得页面访问权限，请点击工具栏插件图标重试";
+it.each([
+  ["restricted", "当前页面不受支持，请打开 HTTP/HTTPS 网页"],
+  ["missing", noAccess],
+  ["denied", noAccess],
+  ["empty", "未检测到可提取正文，请选中一段文字后重试"],
+])("shows a redacted popup diagnostic for %s", async (reason, message) => {
+  const ui = popup();
+  if (reason === "restricted")
+    ui.query.mockResolvedValue([{ id: 1, url: "chrome://private" }]);
+  if (reason === "missing") ui.query.mockResolvedValue([{ id: 1 }]);
+  if (reason === "denied")
+    ui.executeScript.mockRejectedValue(new Error("private " + tab.url));
+  if (reason === "empty")
+    ui.executeScript.mockResolvedValue([{ result: null }]);
+  await ui.load();
+  expect(document.getElementById("info")?.textContent).toBe(message);
+  expect(document.body.textContent).not.toContain("private");
+  expect(ui.save).toBeDisabled();
+  if (reason === "restricted" || reason === "missing")
+    expect(ui.executeScript).not.toHaveBeenCalled();
+});
+it("can close via Escape or the header button even after failed extraction", async () => {
+  const ui = popup();
+  ui.executeScript.mockResolvedValue([{ result: null }]);
+  await ui.load();
+  ui.intent.dispatchEvent(
+    new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+  );
+  expect(ui.close).toHaveBeenCalledOnce();
+  const close = document.querySelector<HTMLButtonElement>("header button");
+  expect(close).toHaveTextContent("关闭");
+  close!.click();
+  expect(ui.close).toHaveBeenCalledTimes(2);
+});
+it.each(["metaKey", "ctrlKey"])(
+  "submits once from the focused intent textarea with %s + Enter",
+  async (modifier) => {
+    const ui = popup();
+    await ui.load();
+    ui.intent.focus();
+    expect(document.activeElement).toBe(ui.intent);
+    ui.intent.value = "原样意图";
+    const press = (repeat: boolean) =>
+      ui.intent.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Enter",
+          bubbles: true,
+          cancelable: true,
+          [modifier]: true,
+          repeat,
+        }),
+      );
+    press(true);
+    expect(ui.sendMessage).not.toHaveBeenCalled();
+    expect(press(false)).toBe(false);
+    press(true);
+    press(false);
+    expect(ui.sendMessage).toHaveBeenCalledOnce();
+    expect(ui.sendMessage).toHaveBeenCalledWith({
+      type: "SAVE_CAPTURE",
+      payload: expect.objectContaining({
+        user_intent: "原样意图",
+        source_url: "https://page.test/",
+      }),
+    });
+  },
+);
