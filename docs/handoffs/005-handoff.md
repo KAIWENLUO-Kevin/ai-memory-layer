@@ -164,3 +164,32 @@ docker compose exec -T db psql -U memory -d postgres -Atc "SELECT count(*) FROM 
 - 数据库沿用 Round 1 独立库流程。先确认库名空闲并从 template0 新建，核验空库与实际连接后迁移，确认 revision 003、七张业务表归属、Fake providers 和 1536 维。两组 pytest 使用各自隔离 Schema。结束后再次核验并仅删除本轮新建的独立库，查询结果 `memory_e2e remaining 0`。
 - 已检查 `git diff --check`、`--stat`、`--name-only` 的 `97f3aa2..HEAD` 增量以及暂存区和工作区。用户原有 PRD 修改与未跟踪文件未纳入提交。未改后端、迁移、受保护文档或 evals。
 - 本轮使用 Vitest、RTL、模拟网络、DOM 及假时钟，未重新执行真实浏览器 E2E。待人工复核两个空态与顶部入口的原生弹窗关闭和重开、真实处理队列的跨页排序、Chrome 插件在只读文章中的精确选区和编辑区过滤，以及后台节流跨 UTC 午夜后的首次点击。Layer A/B 与最终验收仍由 Agent A 和人类负责。
+
+## Round 3/3 · Layer A 终轮增量修复
+
+- 分支 `spec/005-web-and-extension`，基线 `a7662c6`，实现与测试提交 `506eac1004385666b76d63d1fe7c0d1997aea2ce`。Agent A 可用 `git diff a7662c6..506eac1` 复审 7 个实现文件及 3 个测试文件。交付单另行提交。
+- 按用户反馈，Layer A 的 E2E-01 至 05 核心链路和五反馈持久化此前已通过。以下是本轮 Builder 自动化复验记录。
+- 先在原实现新增 19 项回归测试，首次执行 `npm run test` 退出码 1，15 项失败、66 项通过。通过的新增对照覆盖冷启动、普通网页标题和两种提交组合键。修复后全量 81/81 通过。
+
+### 缺陷、改动与回归测试
+
+| 编号 | 原始表现 | 修复和验证 |
+| --- | --- | --- |
+| Major #1 · B2.4 | 刷新后前端丢失本地完成标识，误显示沉淀期提示 | 已核对后端同日缓存契约。首页保留本地 completed，并在 cached 为 true 且 items 为空时恢复「今日回顾已完成」。views 测试覆盖两种空响应的标题与说明，冷启动仍显示「给新记忆一点时间」。 |
+| Major #2 · C4 | 公众号标题显示为通用平台名 | 自包含 extract 复用可见性与文本过滤，优先读取非空 #activity-name。页面标题为空、「微信公众平台」或「微信公众号」时允许从 og:title 补充，最后回退页面标题。extension 测试覆盖可见标题、隐藏祖先、空标题、普通网页、去 NUL 和 512 个 Unicode 码点截断。 |
+| Major #3 · C2、准备 4 | 快捷键打开后取页失败原因不清，缺少显式退出入口 | 先查当前窗口，再查最近聚焦窗口。缺失时等待 80ms 后仅重试一轮。受限协议、缺失访问权限或注入异常、空正文分别给出固定提示。关闭按钮和 Escape 在异步读取前绑定，捕获阶段处理意图框中的 ⌘/Ctrl + Enter，忽略长按重复事件及提交期间的按键。extension 测试加载实际 popup.html 和 popup.js，在独立 DOM 中模拟 Chrome 接口，检查目标标签、时序、错误脱敏、失败后关闭和单次提交。未增加权限。 |
+| Minor #1 · A1.1 | 首次记忆检查期间闪现「待消化收件箱已清空」 | Preview 等待检查结束，检查失败提供局部重试。views 测试延迟返回全库检查，确认期间不提前显示任一空态，返回零条后显示首次录入按钮。 |
+| Minor #2 · A3.1 | 搜索历史气泡遮挡筛选按钮 | 为查询输入框设置 autocomplete=off，views 测试检查最终渲染属性。 |
+| Minor #3 · A1.4/A2.4 | AI 推测用途标签对比度偏弱 | Detail 使用已有深绿标签和细分隔线，保留小字号与中性背景。memory 测试核对标签样式及暖色意图引用独立性。 |
+
+### 终轮门禁与待复核事项
+
+| 目录 | 命令 | 结果 |
+| --- | --- | --- |
+| backend | `ruff check . && ruff format --check .` | 退出 0，All checks passed，49 files already formatted |
+| web | `npm run typecheck`、`npm run lint` | 均退出 0，无诊断 |
+| web | `npm run test` | 退出 0，6 文件 81 项通过。api 6、capture 8、first-capture 3、extension 32、memory 19、views 13 |
+| web | `npm run build` | 退出 0，Next 16.5.3 编译、类型检查及静态生成 5/5 通过，详情动态路由正常 |
+
+- 已检查 `extension/` 无 node_modules，受保护路径相对 main 的提交差异为空。后端相对本轮基线无改动，本轮按指定清单执行 Ruff，未运行 pytest 或操作数据库。
+- 尚待真实浏览器复核公众号页面、⌥S 在不同窗口的 activeTab 授权和回退、关闭与提交快捷键。浏览器可能自行决定是否显示历史建议，还需核对刷新完成态、空库首屏与详情视觉层级。未重跑真实浏览器 E2E，交回 Agent A 终轮复审与人类验收。
