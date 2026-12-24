@@ -97,7 +97,7 @@
    - 展示细节优化（关联类型中文化、到期重现显示「推迟已到期」）；
    - 将 M5 真实体验脱敏样本与搜索题固化为回归测试与 Eval 样例，先建基线再改动，以真实模型同题配对比较验通零回退。
 2. **确认后派发 Agent B 在 `spec/006-v1-polish` 开发并执行 Deep 审查与真实模型配对验收**。
-3. **本机环境备忘**：尽早通过 `brew install node@22` 固化全局 Node 22（目前临时目录 `/private/tmp/m5.ZtOkRl/bin` 可能被系统回收）。
+3. **本机环境备忘**：尽早通过 `brew install node@22` 固化全局 Node 22（避免依赖系统临时目录中的 Node 工具链）。
 
 ---
 
@@ -117,4 +117,4 @@
 ### 6.3 协作与运行环境备忘
 - **开发交付工作流**：每次给 Agent B 派发 Spec 或打回修复，都要在对话中附带一段**完整可复制的提示词**，强调从最新 `main` 切出 `spec/NNN-<name>` 分支、严禁直推 `main`、严禁修改受保护文档和 `evals/`。
 - **本机环境**：Python 3.12 (`backend/.venv`)、Docker (`pgvector/pgvector:pg16`) 与本地 `.env`（SiliconFlow `DeepSeek-V3` + `BAAI/bge-m3` 1024 维 + `SEARCH_MIN_DENSE_SIMILARITY=0.50`）均已实测通过；进入 M5 前需安装 `node`/`npx`。根目录未追踪的 `reusable_ai_product_workflow.md` 为用户自留文件，切勿误删或误提交。
-- **代码审查 Skill**：全局已安装 `code-review-playbook`（`/Users/kaiwen/.gemini/config/skills/code-review-playbook/SKILL.md`），M5 涉及 `web/src/**`、`extension/src/**`（`Medium` / `Standard`；若触及 CORS/权限边界按 `High` / `Deep` 审查）。
+- **代码审查 Skill**：全局已安装 `code-review-playbook`（`~/.gemini/config/skills/code-review-playbook/SKILL.md`），M5 涉及 `web/src/**`、`extension/src/**`（`Medium` / `Standard`；若触及 CORS/权限边界按 `High` / `Deep` 审查）。
