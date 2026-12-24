@@ -3,7 +3,7 @@
 - **所属里程碑**: M5（V1 MVP 端到端闭环收官）
 - **Git 分支（铁律）**: 必须从最新 `main` 切出独立分支 **`spec/005-web-and-extension`** 开发与提交，**严禁直接 commit 到 `main`**
 - **风险等级**: **High**（触及 FastAPI CORS 跨域安全边界与 `extension/manifest.json` 浏览器权限边界 → 验收走 `Deep` 3 视角并行审查 + 核实去噪；`web/src/**` 与 `extension/src/**` 覆盖功能、契约、状态一致性与安全审查）
-- **状态**: Ready for Dev（Rev 2.1：已补齐 3 种 Web 录入与页面完整契约、可复现 E2E 隔离数据准备、插件/Manifest/URL 隐私统一边界、差异化刷新与 Search/跨日/冷却态缓存同步、Inbox/Detail 真实 Schema 对齐、重复收藏保守文案及 Layer A/B 验收分层）
+- **状态**: Done（Round 3/3 Deep 审查通过 + Layer A 与真实模型定向体验完成，带已记录的测试边界例外与延期项封版 `v0.5.0-spec005`；已知体验与检索/Prompt 问题已转入 `Spec 006` 优先修复）
 - **前置必读**: [AGENTS.md](../../AGENTS.md)、[REVIEW.md](../../REVIEW.md)、[docs/DEV_FRAMEWORK.md](../DEV_FRAMEWORK.md)、[docs/PRD.md](../PRD.md)、[docs/ARCHITECTURE.md](../ARCHITECTURE.md)、[docs/PROGRESS.md](../PROGRESS.md)
 
 ---
