@@ -1,0 +1,39 @@
+{
+  "name": "memory-layer-web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "next dev --hostname 127.0.0.1",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint src tests",
+    "test": "vitest run",
+    "build": "next build --webpack"
+  },
+  "dependencies": {
+    "@tanstack/react-query": "^5",
+    "lucide-react": "^0.577.0",
+    "next": "^16",
+    "react": "^19",
+    "react-dom": "^19",
+    "react-markdown": "^10"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "^4",
+    "@testing-library/dom": "^10",
+    "@testing-library/jest-dom": "^6",
+    "@testing-library/react": "^16",
+    "@types/chrome": "^0.1",
+    "@types/node": "^22",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "eslint": "^9",
+    "eslint-config-next": "^16",
+    "jsdom": "^27",
+    "postcss": "^8",
+    "prettier": "^3",
+    "tailwindcss": "^4",
+    "typescript": "^5.9",
+    "vite": "^7.3",
+    "vitest": "4.0.18"
+  }
+}
