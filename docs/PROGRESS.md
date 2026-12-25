@@ -23,7 +23,7 @@
 
 | 日期 | 决策项 | 结论 | 备注 |
 | :--- | :--- | :--- | :--- |
-| 2026-12-19 | 竞品对标与差异化定位 | 聚焦 **AI Memory Layer（保存意图 + 消化收件箱 + 主动召回 + 反馈闭环）**，V1 砍掉团队协作与重型富文本编辑 | [omnibox_teardown_report.md](../omnibox_teardown_report.md) |
+| 2026-12-19 | 竞品对标与差异化定位 | 聚焦 **AI Memory Layer（保存意图 + 消化收件箱 + 主动召回 + 反馈闭环）**，V1 砍掉团队协作与重型富文本编辑 | 竞品调研后锁定以主动式召回为核心差异化 |
 | 2026-12-20 | 开发框架与协作模式 | **轻量 SDD + Eval 先行 + TDD + Anthropic 分层审查**；双 Agent 分离（Agent A 负责产品/架构/验收，Agent B 负责开发），文件交接 + A 输出复制提示词给 B | [AGENTS.md](../AGENTS.md)、[DEV_FRAMEWORK.md](./DEV_FRAMEWORK.md) |
 | 2026-12-20 | 架构路线 | **路线 B：原生 Recall 架构**（从零设计 7 张核心表，内置 `user_intent` / `memory_edges` / `recall_events` / `feedback_actions`） | [ARCHITECTURE.md](./ARCHITECTURE.md) |
 | 2026-12-20 | MVP 首发形态 | **Web 主应用（Inbox + 每日主动召回 + 语义搜索）+ 轻量 Chrome 插件（端侧捕获 + 保存意图）** | [PRD.md](./PRD.md) |
@@ -73,7 +73,7 @@
 
 ### 4.2 Eval 基准集基线（M4 / `v0.4.0-spec004`，M5 未改动后端 AI/检索逻辑与 `evals/`）
 
-- **数据集版本指纹**：`dataset_sha256 = b303faa421fdf7a00915d1a797b404ec0b548c6be245af5f9bb721763840de1a`
+- **数据集版本指纹**：`dataset_sha256 = e7c48db4777ca25c9c0865ee8cec4ba23690ff97e9ebb346bddc26c0303f1f17`（开源脱敏对 `mem-015` 做了竞品名称去标识化，离线三套件指标与原基线 `b303faa4...` 完全一致）
   - 包含：30 条记忆样本（26 retention + 4 boundary/adversarial）、20 条检索查询（17 正样本 + 3 负样本）、8 个主动召回场景（4 retention + 4 boundary）、1 份自包含 Rubric。
 - **离线 Fake Provider 基线（`FakeLLMProvider` + `fake-v1`）**：
   - 全量测试：**151 / 151 passed**（`EMBEDDING_DIM=1536` 与 `EMBEDDING_DIM=8` 两组均绿灯，`ruff` 47 文件全绿，隔离临时 Schema 残留 `0`）。

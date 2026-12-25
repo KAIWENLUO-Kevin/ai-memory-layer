@@ -31,7 +31,7 @@ flowchart LR
 ```
 
 ### Phase 0：产品边界与架构定型（Agent A 主导）
-- 拍板两大关键决策：① 路线 A（基于 OmniBox 外挂 Recall 层）vs 路线 B（原生 Recall 架构）；② MVP 首发形态与技术栈。
+- 拍板两大关键决策：① 路线 A（基于既有开源知识库外挂 Recall 层）vs 路线 B（原生 Recall 架构）；② MVP 首发形态与技术栈。
 - 产出：`docs/PRD.md`（含明确 Anti-Goals）与 `docs/ARCHITECTURE.md`（含核心数据 Schema：`memory_items`, `user_intent`, `memory_edges`, `recall_events`, `feedback_actions`）。
 
 ### Phase 1：竖切 Spec 拆解（Agent A 主导）

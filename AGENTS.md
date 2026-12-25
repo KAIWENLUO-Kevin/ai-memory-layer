@@ -8,7 +8,6 @@
 打造一款以 **主动式记忆与召回（AI Memory Layer）** 为核心的个人 AI 产品：
 `Intent-First Capture（端侧优先捕获 + 保存意图）→ Understand & Memory Graph → Knowledge Inbox → Proactive Recall Engine → Action & Feedback Loop`
 
-- **前置调研基线**：[omnibox_teardown_report.md](./omnibox_teardown_report.md)
 - **核心防跑偏红线（Anti-Goals）**：V1 阶段**不做**团队协作、权限体系、重型富文本协同编辑、复杂商业化计费；**不迷信**纯服务端爬虫抓国内平台（坚持端侧采集优先）。
 
 ---
@@ -57,7 +56,6 @@
 - 开发框架与双 Agent 协作手册：[docs/DEV_FRAMEWORK.md](./docs/DEV_FRAMEWORK.md)
 - 项目进度与决策看板：[docs/PROGRESS.md](./docs/PROGRESS.md)
 - 代码审查契约与风险分层：[REVIEW.md](./REVIEW.md)
-- 竞品深度调研报告：[omnibox_teardown_report.md](./omnibox_teardown_report.md)
 - 产品需求文档（V1 MVP）：[docs/PRD.md](./docs/PRD.md)
 - 系统架构与核心 Schema：[docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md)
 - 竖切任务 Spec 目录：`docs/specs/`（交接单见 `docs/handoffs/`）

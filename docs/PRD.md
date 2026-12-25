@@ -3,7 +3,6 @@
 > **状态**：Confirmed（Phase 0 定稿）
 > **版本**：v1.0-mvp
 > **维护者**：Agent A（产品与总负责人）
-> **调研基线**：[omnibox_teardown_report.md](../omnibox_teardown_report.md)
 
 ---
 
